@@ -1,2 +1,9 @@
 # FPL.bot
-A fantasy premier league bot
+A fantasy premier league bot. The following are the propsed features
+ analysis of player and team data
+ presentation of player and team data
+ automating the draft of players and weekly transfers
+ introduce Machine Learning
+
+ ## language 
+ python 
