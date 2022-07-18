@@ -9,4 +9,4 @@ A fantasy premier league bot. The following are the propsed features
  python 
  
  ## Goalkeeper selection problem
-choosing between a starting lineup an a bench goalkeeper.
+choosing between a starting lineup and a bench goalkeeper.
