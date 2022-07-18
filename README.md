@@ -7,3 +7,6 @@ A fantasy premier league bot. The following are the propsed features
 
  ## language 
  python 
+ 
+ ## Goalkeeper selection problem
+choosing between a starting lineup an a bench goalkeeper.
