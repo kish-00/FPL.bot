@@ -4,4 +4,4 @@ fpl.botEnv/
 notebooks/.ipynb_checkpoints/
 notebooks/gk.mps
 notebooks/solution.txt
-.venv/
+venv/
