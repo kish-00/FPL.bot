@@ -22,11 +22,13 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+import pandas as pd
 from loguru import logger
 from mip import BINARY, CBC, MAXIMIZE, Model, OptimizationStatus
 
 from fplbot.core.models import Player
 from fplbot.data.fetcher import fetch_gameweeks, fetch_players
+from fplbot.ml.inference import get_model_manager
 
 # Position element_type codes from FPL API
 POS_GK = 1
@@ -122,6 +124,7 @@ def solve_multi_gameweek(
     solver_time_limit: int = 180,
     players: list[Player] | None = None,
     max_pool: int = 200,
+    use_ml: bool = False,
 ) -> MultiGWResult:
     """Solve the multi-gameweek squad planning problem with chips and transfers.
 
@@ -144,6 +147,8 @@ def solve_multi_gameweek(
         Pre-fetched player pool.
     max_pool : int
         Maximum player pool size for solver performance.
+    use_ml : bool
+        If True, use ML model predictions instead of FPL's ep_next.
 
     Returns
     -------
@@ -157,6 +162,61 @@ def solve_multi_gameweek(
 
     if players is None:
         players = fetch_players()
+
+    # Apply ML predictions if requested
+    if use_ml:
+        try:
+            manager = get_model_manager()
+            player_rows = []
+            for p in players:
+                player_rows.append(
+                    {
+                        "id": p.id,
+                        "element_type": p.element_type,
+                        "team": p.team_id,
+                        "now_cost": p.now_cost,
+                        "form": p.form,
+                        "points_per_game": p.points_per_game,
+                        "ict_index": p.ict_index,
+                        "ep_next": p.ep_next,
+                        "ep_this": p.ep_this,
+                        "minutes": p.minutes,
+                        "goals_scored": p.goals_scored,
+                        "assists": p.assists,
+                        "clean_sheets": p.clean_sheets,
+                        "goals_conceded": p.goals_conceded,
+                        "bonus": p.bonus,
+                        "bps": p.bps,
+                        "influence": p.influence,
+                        "creativity": p.creativity,
+                        "threat": p.threat,
+                        "selected_by_percent": p.selected_by_percent,
+                        "transfers_in_event": p.transfers_in_event,
+                        "transfers_out_event": p.transfers_out_event,
+                        "transfers_in": p.transfers_in,
+                        "transfers_out": p.transfers_out,
+                        "chance_of_playing_next_round": (
+                            p.chance_of_playing_next_round
+                            if p.chance_of_playing_next_round is not None
+                            else 100
+                        ),
+                        "cost_change_event": p.cost_change_event,
+                        "cost_change_start": p.cost_change_start,
+                        "status": p.status,
+                        "web_name": p.web_name,
+                        "team_name": p.team_name,
+                    }
+                )
+            players_df = pd.DataFrame(player_rows)
+            ml_predictions = manager.predict_xp(players_df)
+            ml_map = {p.id: float(pred) for p, pred in zip(players, ml_predictions, strict=False)}
+            # Override ep_next on player objects with ML predictions
+            for p in players:
+                if p.id in ml_map:
+                    p.ep_next = ml_map[p.id]
+            logger.info("Using ML predictions for {n} players", n=len(ml_map))
+        except Exception as exc:
+            logger.warning("ML prediction failed ({error}), falling back to ep_next", error=exc)
 
     # Fetch next N gameweeks
     gameweeks = fetch_gameweeks()

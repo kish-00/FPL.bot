@@ -8,8 +8,8 @@ from rich.table import Table
 
 from fplbot.config import settings
 from fplbot.data.fetcher import fetch_fixtures, fetch_gameweeks, fetch_players
+from fplbot.ml.training import train_all_models
 from fplbot.optimize.multi_gw import (
-    ALL_CHIPS,
     CHIP_BENCH_BOOST,
     CHIP_FREE_HIT,
     CHIP_TRIPLE_CAPTAIN,
@@ -64,6 +64,11 @@ def optimize(
         "-t",
         help="Solver time limit in seconds.",
     ),
+    use_ml: bool = typer.Option(
+        False,
+        "--use-ml",
+        help="Use ML model predictions instead of FPL ep_next.",
+    ),
 ) -> None:
     """Run the squad optimizer and print results."""
     console.print(f"[bold blue]FPL.bot[/bold blue] — optimising squad (budget=£{budget}m)")
@@ -76,7 +81,7 @@ def optimize(
     chip_list = [c for c in chip_list if c in valid_chips]
 
     if single:
-        result = solve_single_period(budget=budget, players=players, solver=solver)
+        result = solve_single_period(budget=budget, players=players, solver=solver, use_ml=use_ml)
         _print_single_result(result)
     else:
         result = solve_multi_gameweek(
@@ -85,6 +90,7 @@ def optimize(
             players=players,
             available_chips=chip_list,
             solver_time_limit=time_limit,
+            use_ml=use_ml,
         )
         _print_multi_result(result)
 
@@ -275,6 +281,139 @@ def _print_multi_result(result) -> None:
             in_names = ", ".join(p.web_name for p in plan.transfers_in)
             out_names = ", ".join(p.web_name for p in plan.transfers_out)
             console.print(f"  Transfers: {out_names} → {in_names}")
+
+
+@app.command()
+def train_ml(
+    model_dir: str = typer.Option(
+        "models",
+        "--model-dir",
+        "-d",
+        help="Directory to save trained models.",
+    ),
+    save_format: str = typer.Option(
+        "pkl",
+        "--format",
+        "-f",
+        help="Model save format (pkl or onnx).",
+    ),
+) -> None:
+    """Train all ML models (XP, minutes, price change) and save them."""
+    from pathlib import Path
+
+    console.print("[bold blue]FPL.bot ML Training[/bold blue]")
+    console.print(f"Model directory: {model_dir}")
+    console.print(f"Save format: {save_format}")
+
+    metrics = train_all_models(model_dir=Path(model_dir), save_format=save_format)
+
+    console.print("\n[bold green]Training complete![/bold green]\n")
+    for model_name, model_metrics in metrics.items():
+        console.print(f"[bold]{model_name}:[/bold]")
+        for key, value in model_metrics.items():
+            console.print(f"  {key}: {value}")
+        console.print()
+
+
+@app.command()
+def ml_predict(
+    min_xp: float = typer.Option(
+        0.0,
+        "--min-xp",
+        help="Minimum ML predicted expected points.",
+    ),
+    limit: int = typer.Option(20, "--limit", "-l", help="Max players to show."),
+) -> None:
+    """Show ML-predicted expected points for all players."""
+    import pandas as pd
+
+    from fplbot.data.fetcher import fetch_players
+    from fplbot.ml.inference import get_model_manager
+
+    players = fetch_players()
+    console.print("[bold blue]FPL.bot ML Predictions[/bold blue]")
+    console.print(f"Loaded {len(players)} players\n")
+
+    manager = get_model_manager()
+
+    # Build DataFrame for inference
+    player_rows = []
+    for p in players:
+        player_rows.append(
+            {
+                "id": p.id,
+                "element_type": p.element_type,
+                "team": p.team_id,
+                "now_cost": p.now_cost,
+                "form": p.form,
+                "points_per_game": p.points_per_game,
+                "ict_index": p.ict_index,
+                "ep_next": p.ep_next,
+                "ep_this": p.ep_this,
+                "minutes": p.minutes,
+                "goals_scored": p.goals_scored,
+                "assists": p.assists,
+                "clean_sheets": p.clean_sheets,
+                "goals_conceded": p.goals_conceded,
+                "bonus": p.bonus,
+                "bps": p.bps,
+                "influence": p.influence,
+                "creativity": p.creativity,
+                "threat": p.threat,
+                "selected_by_percent": p.selected_by_percent,
+                "transfers_in_event": p.transfers_in_event,
+                "transfers_out_event": p.transfers_out_event,
+                "transfers_in": p.transfers_in,
+                "transfers_out": p.transfers_out,
+                "chance_of_playing_next_round": (
+                    p.chance_of_playing_next_round
+                    if p.chance_of_playing_next_round is not None
+                    else 100
+                ),
+                "cost_change_event": p.cost_change_event,
+                "cost_change_start": p.cost_change_start,
+                "status": p.status,
+                "web_name": p.web_name,
+                "team_name": p.team_name,
+                "position": p.position,
+                "price": p.price,
+            }
+        )
+    players_df = pd.DataFrame(player_rows)
+
+    try:
+        xp_predictions = manager.predict_xp(players_df)
+        players_df["ml_xp"] = xp_predictions
+
+        # Filter and sort
+        filtered = players_df[players_df["ml_xp"] >= min_xp]
+        filtered = filtered.sort_values("ml_xp", ascending=False).head(limit)
+
+        table = Table(title="ML Predicted Expected Points")
+        table.add_column("Name", style="bold")
+        table.add_column("Pos", style="magenta")
+        table.add_column("Team", style="green")
+        table.add_column("Price", justify="right", style="yellow")
+        table.add_column("FPL xP", justify="right", style="blue")
+        table.add_column("ML xP", justify="right", style="green")
+        table.add_column("Diff", justify="right", style="white")
+
+        for _, row in filtered.iterrows():
+            diff = row["ml_xp"] - row["ep_next"]
+            table.add_row(
+                row["web_name"],
+                row["position"],
+                row["team_name"],
+                f"£{row['price']:.1f}",
+                f"{row['ep_next']:.2f}",
+                f"{row['ml_xp']:.2f}",
+                f"{diff:+.2f}",
+            )
+
+        console.print(table)
+    except Exception as exc:
+        console.print(f"[bold red]ML prediction failed:[/bold red] {exc}")
+        console.print("Run 'fplbot train-ml' first to train models.")
 
 
 if __name__ == "__main__":

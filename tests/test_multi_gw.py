@@ -41,7 +41,7 @@ def _make_players(n_per_pos: int = 6) -> list[Player]:
 def _make_valid_squad(players: list[Player]) -> list[Player]:
     """Create a valid 15-man squad from the player pool."""
     squad = []
-    for pos, etype, count in [("GK", 1, 2), ("DEF", 2, 5), ("MID", 3, 5), ("FWD", 4, 3)]:
+    for _pos, etype, count in [("GK", 1, 2), ("DEF", 2, 5), ("MID", 3, 5), ("FWD", 4, 3)]:
         pos_players = [p for p in players if p.element_type == etype][:count]
         squad.extend(pos_players)
     return squad

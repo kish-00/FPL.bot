@@ -18,6 +18,7 @@ from mip import BINARY, CBC, MAXIMIZE, Model, OptimizationStatus
 from fplbot.config import settings
 from fplbot.core.models import OptimizationResult, Player
 from fplbot.data.fetcher import fetch_players
+from fplbot.ml.inference import get_model_manager
 
 
 def _build_merged_dataframe(players: list[Player]) -> pd.DataFrame:
@@ -50,6 +51,7 @@ def solve_single_period(
     players: list[Player] | None = None,
     solver: str = "cbc",
     time_limit: int | None = None,
+    use_ml: bool = False,
 ) -> OptimizationResult:
     """Solve the single-gameweek squad selection problem.
 
@@ -72,6 +74,8 @@ def solve_single_period(
         Solver name (only "cbc" supported).
     time_limit : int, optional
         Solver time limit in seconds.
+    use_ml : bool
+        If True, use ML model predictions instead of FPL's ep_next.
 
     Returns
     -------
@@ -86,8 +90,63 @@ def solve_single_period(
 
     merged = _build_merged_dataframe(players)
 
-    # Use ep_next as per-player expected-points proxy.
+    # Use ML predictions or FPL's ep_next as per-player expected-points proxy.
     target_col = "ep_next"
+    if use_ml:
+        try:
+            manager = get_model_manager()
+            # Build DataFrame for ML inference
+            player_rows = []
+            for p in players:
+                player_rows.append(
+                    {
+                        "id": p.id,
+                        "element_type": p.element_type,
+                        "team": p.team_id,
+                        "now_cost": p.now_cost,
+                        "form": p.form,
+                        "points_per_game": p.points_per_game,
+                        "ict_index": p.ict_index,
+                        "ep_next": p.ep_next,
+                        "ep_this": p.ep_this,
+                        "minutes": p.minutes,
+                        "goals_scored": p.goals_scored,
+                        "assists": p.assists,
+                        "clean_sheets": p.clean_sheets,
+                        "goals_conceded": p.goals_conceded,
+                        "bonus": p.bonus,
+                        "bps": p.bps,
+                        "influence": p.influence,
+                        "creativity": p.creativity,
+                        "threat": p.threat,
+                        "selected_by_percent": p.selected_by_percent,
+                        "transfers_in_event": p.transfers_in_event,
+                        "transfers_out_event": p.transfers_out_event,
+                        "transfers_in": p.transfers_in,
+                        "transfers_out": p.transfers_out,
+                        "chance_of_playing_next_round": (
+                            p.chance_of_playing_next_round
+                            if p.chance_of_playing_next_round is not None
+                            else 100
+                        ),
+                        "cost_change_event": p.cost_change_event,
+                        "cost_change_start": p.cost_change_start,
+                        "status": p.status,
+                        "web_name": p.web_name,
+                        "team_name": p.team_name,
+                    }
+                )
+            players_df = pd.DataFrame(player_rows)
+            ml_predictions = manager.predict_xp(players_df)
+            ml_map = {p.id: float(pred) for p, pred in zip(players, ml_predictions, strict=False)}
+            # Override ep_next in merged with ML predictions
+            for pid in merged.index:
+                if pid in ml_map:
+                    merged.loc[pid, "ep_next"] = ml_map[pid]
+            target_col = "ep_next"  # already in merged, now with ML values
+            logger.info("Using ML predictions for {n} players", n=len(ml_map))
+        except Exception as exc:
+            logger.warning("ML prediction failed ({error}), falling back to ep_next", error=exc)
 
     player_ids = merged.index.tolist()
     element_types = sorted(merged["element_type"].unique().tolist())
