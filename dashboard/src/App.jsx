@@ -6,6 +6,8 @@ import { SquadPage } from './pages/Squad';
 import { PlayersPage } from './pages/Players';
 import { GameweeksPage } from './pages/Gameweeks';
 import { MlPage } from './pages/Ml';
+import { TransfersPage } from './pages/Transfers';
+import { DraftPage } from './pages/Draft';
 
 function App() {
   return (
@@ -17,6 +19,8 @@ function App() {
           <Route path="/players" element={<PlayersPage />} />
           <Route path="/gameweeks" element={<GameweeksPage />} />
           <Route path="/ml" element={<MlPage />} />
+          <Route path="/transfers" element={<TransfersPage />} />
+          <Route path="/draft" element={<DraftPage />} />
         </Routes>
       </Layout>
     </Router>
