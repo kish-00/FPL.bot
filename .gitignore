@@ -60,3 +60,7 @@ package-lock.json
 # ML models (trained artifacts, regenerate with `fplbot train-ml`)
 models/*.pkl
 models/*.onnx
+
+# Dashboard build output
+dashboard/dist/
+dashboard/node_modules/

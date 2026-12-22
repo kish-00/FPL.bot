@@ -1,0 +1,26 @@
+import React from 'react';
+import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import { Layout } from './components/Layout';
+import { HomePage } from './pages/Home';
+import { SquadPage } from './pages/Squad';
+import { PlayersPage } from './pages/Players';
+import { GameweeksPage } from './pages/Gameweeks';
+import { MlPage } from './pages/Ml';
+
+function App() {
+  return (
+    <Router>
+      <Layout>
+        <Routes>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/squad" element={<SquadPage />} />
+          <Route path="/players" element={<PlayersPage />} />
+          <Route path="/gameweeks" element={<GameweeksPage />} />
+          <Route path="/ml" element={<MlPage />} />
+        </Routes>
+      </Layout>
+    </Router>
+  );
+}
+
+export default App;
