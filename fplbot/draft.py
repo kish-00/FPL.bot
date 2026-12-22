@@ -61,10 +61,9 @@ def _replacement_value(
 
     if len(available) > needed:
         return available[needed].ep_next or 0
-    elif available:
+    if available:
         return available[-1].ep_next or 0
-    else:
-        return 0.0
+    return 0.0
 
 
 def recommend_draft_pick(

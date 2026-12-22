@@ -310,9 +310,11 @@ def solve_multi_gameweek(
             pos_ids = [pid for pid in pool_ids if pool_lookup[pid].element_type == etype]
             model += sum(squad[pid, gw] for pid in pos_ids) == sel_n
 
+        # Budget: squad value + bank must stay within the original budget.
+        # With static prices this is equivalent to squad_cost[gw] <= budget
+        # for every gameweek (bank[gw] = budget - squad_cost[gw] >= 0).
         squad_cost = sum(pool_lookup[pid].now_cost / 10 * squad[pid, gw] for pid in pool_ids)
-        if gw == gw_ids[0]:
-            model += squad_cost <= budget * 10
+        model += squad_cost <= budget
 
         teams = {pool_lookup[pid].team_id for pid in pool_ids}
         for team_id in teams:

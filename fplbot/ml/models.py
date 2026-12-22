@@ -101,7 +101,7 @@ class BaseFPLModel:
             session = ort.InferenceSession(str(onnx_path))
             input_name = session.get_inputs()[0].name
             result = session.run(None, {input_name: X.astype(np.float32)})
-            return result[0]
+            return np.asarray(result[0])
         except ImportError:
             raise ImportError("onnxruntime not installed") from None
 
@@ -155,7 +155,7 @@ class XPModel(BaseFPLModel):
         """Predict expected points."""
         if self.pipeline is None:
             raise ValueError("Model not trained or loaded.")
-        return self.pipeline.predict(X)
+        return np.asarray(self.pipeline.predict(X))
 
 
 class MinutesModel(BaseFPLModel):
@@ -188,8 +188,12 @@ class MinutesModel(BaseFPLModel):
         """Train the model and return metrics."""
         self.pipeline = self.build_pipeline()
 
+        # Stratify only if every class has at least 2 members.
+        _, class_counts = np.unique(y, return_counts=True)
+        stratify = y if int(np.min(class_counts)) >= 2 else None
+
         X_train, X_test, y_train, y_test = train_test_split(
-            X, y, test_size=0.2, random_state=42, stratify=y
+            X, y, test_size=0.2, random_state=42, stratify=stratify
         )
 
         self.pipeline.fit(X_train, y_train)
@@ -208,13 +212,13 @@ class MinutesModel(BaseFPLModel):
         """Predict minutes category."""
         if self.pipeline is None:
             raise ValueError("Model not trained or loaded.")
-        return self.pipeline.predict(X)
+        return np.asarray(self.pipeline.predict(X))
 
     def predict_proba(self, X: np.ndarray) -> np.ndarray:
         """Predict probabilities for each minutes category."""
         if self.pipeline is None:
             raise ValueError("Model not trained or loaded.")
-        return self.pipeline.predict_proba(X)
+        return np.asarray(self.pipeline.predict_proba(X))
 
 
 class PriceChangeModel(BaseFPLModel):
@@ -247,8 +251,12 @@ class PriceChangeModel(BaseFPLModel):
         """Train the model and return metrics."""
         self.pipeline = self.build_pipeline()
 
+        # Stratify only if every class has at least 2 members.
+        _, class_counts = np.unique(y, return_counts=True)
+        stratify = y if int(np.min(class_counts)) >= 2 else None
+
         X_train, X_test, y_train, y_test = train_test_split(
-            X, y, test_size=0.2, random_state=42, stratify=y
+            X, y, test_size=0.2, random_state=42, stratify=stratify
         )
 
         self.pipeline.fit(X_train, y_train)
@@ -267,10 +275,10 @@ class PriceChangeModel(BaseFPLModel):
         """Predict price change direction (-1, 0, 1)."""
         if self.pipeline is None:
             raise ValueError("Model not trained or loaded.")
-        return self.pipeline.predict(X)
+        return np.asarray(self.pipeline.predict(X))
 
     def predict_proba(self, X: np.ndarray) -> np.ndarray:
         """Predict probabilities for each price change class."""
         if self.pipeline is None:
             raise ValueError("Model not trained or loaded.")
-        return self.pipeline.predict_proba(X)
+        return np.asarray(self.pipeline.predict_proba(X))

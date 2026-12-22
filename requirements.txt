@@ -1,4 +1,13 @@
 pandas
 numpy
-sasoptpy>=1.0.5a0
 requests
+pydantic
+pydantic-settings
+typer[all]
+rich
+loguru
+scikit-learn
+joblib
+mip
+# legacy notebooks (not used by the fplbot package)
+sasoptpy>=1.0.5a0

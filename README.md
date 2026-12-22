@@ -51,12 +51,26 @@ FPL.bot/
 |---------|--------|
 | Single-GW squad optimization (CBC) | ✅ Implemented |
 | Multi-GW horizon planning | ✅ Implemented |
-| Transfer planning with FT tracking | ✅ Implemented |
-| Chip support (wildcard, FH, BB, TC) | 🔲 Planned (Phase 3) |
+| Transfer recommendations (position-aware, FT-aware) | ✅ Implemented |
+| Chip support (wildcard, FH, BB, TC) | ✅ Bench Boost + Triple Captain applied; WC/FH are plan options only |
 | Live FPL API data fetching | ✅ Implemented |
-| ML player predictions | 🔲 Planned (Phase 4) |
-| Cloudflare Workers API | 🔲 Planned (Phase 5) |
-| Cloudflare Pages dashboard | 🔲 Planned (Phase 5) |
+| ML player predictions (xP, minutes, price change) | ✅ Implemented |
+| Draft league (snake) optimizer | ✅ Implemented |
+| Cloudflare Worker data pipeline | ✅ Deployed (`fplbot-data-pipeline`) |
+| Cloudflare Pages dashboard | ✅ Implemented (React + Vite) |
+
+## CLI commands
+
+```bash
+fplbot optimize [--single] [--horizon N] [--budget 100] [--chips ...] [--use-ml]
+fplbot players [--position GK|DEF|MID|FWD] [--max-price X] [--min-xp Y]
+fplbot gameweeks
+fplbot fixtures
+fplbot transfers [--horizon N] [--max-transfers 2]
+fplbot draft [--teams 10] [--my-team 3] [--rounds 15]
+fplbot train-ml [--format pkl|onnx]
+fplbot ml-predict [--limit 20]
+```
 
 ## Development
 
@@ -83,10 +97,30 @@ fplbot players --position FWD --min-xp 4.0
 
 - **API:** Cloudflare Workers (100k req/day free)
 - **Frontend:** Cloudflare Pages (500 builds/mo free)
-- **Storage:** KV + R2 (1 GB / 10 GB free)
-- **ML:** Workers AI (10M req/mo free) with ONNX models
+- **Storage:** KV (1 GB free)
+- **ML:** Local scikit-learn / ONNX models (no API costs)
 
-See `AGENTS.md` for the phased rollout plan.
+### Deploy the Worker
+
+```bash
+npx wrangler deploy          # uses wrangler.jsonc
+```
+
+### Deploy the dashboard
+
+```bash
+cd dashboard && npm install && npm run build
+npx wrangler pages deploy dist --project-name fplbot-dashboard
+```
+
+### Point the Python client at the Worker (optional)
+
+The client uses the Cloudflare Worker when `FPLBOT_WORKER_URL` is set,
+otherwise it calls the FPL API directly:
+
+```bash
+export FPLBOT_WORKER_URL="https://fplbot-data-pipeline.fpl-bot.workers.dev"
+```
 
 ## License
 

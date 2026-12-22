@@ -7,7 +7,7 @@ with automatic fallback to the direct FPL API if the Worker is unavailable.
 from __future__ import annotations
 
 import os
-from typing import Any
+from typing import Any, cast
 
 import requests
 from loguru import logger
@@ -45,7 +45,7 @@ class CloudflareClient:
         direct_url: str,
         cache_key: str,
         ttl: int | None = None,
-    ) -> dict[str, Any]:
+    ) -> Any:
         """Try Worker first, fall back to direct FPL API."""
         ttl = ttl or self.cache_ttl
 
@@ -70,11 +70,12 @@ class CloudflareClient:
 
     def get_bootstrap(self) -> dict[str, Any]:
         """Get bootstrap-static data (players, teams, types, gameweeks)."""
-        return self._fetch_with_fallback(
+        data = self._fetch_with_fallback(
             "/api/bootstrap",
             f"{settings.fpl_api_base_url}{settings.bootstrap_endpoint}",
             "bootstrap",
         )
+        return cast(dict[str, Any], data)
 
     def get_players(self) -> list[dict[str, Any]]:
         """Get all players."""
@@ -84,17 +85,20 @@ class CloudflareClient:
             "players",
         )
         if isinstance(data, list):
-            return data
+            return cast(list[dict[str, Any]], data)
         # If Worker returned full bootstrap, extract elements
-        return data.get("elements", []) if isinstance(data, dict) else []
+        if isinstance(data, dict):
+            return cast(list[dict[str, Any]], data.get("elements", []))
+        return []
 
     def get_fixtures(self) -> list[dict[str, Any]]:
         """Get all fixtures."""
-        return self._fetch_with_fallback(
+        data = self._fetch_with_fallback(
             "/api/fixtures",
             f"{settings.fpl_api_base_url}{settings.fixtures_endpoint}",
             "fixtures",
         )
+        return cast(list[dict[str, Any]], data)
 
     def get_gameweeks(self) -> list[dict[str, Any]]:
         """Get all gameweeks."""
@@ -104,17 +108,20 @@ class CloudflareClient:
             "gameweeks",
         )
         if isinstance(bootstrap, list):
-            return bootstrap
-        return bootstrap.get("events", []) if isinstance(bootstrap, dict) else []
+            return cast(list[dict[str, Any]], bootstrap)
+        if isinstance(bootstrap, dict):
+            return cast(list[dict[str, Any]], bootstrap.get("events", []))
+        return []
 
     def get_price_changes(self) -> dict[str, Any]:
         """Get detected price changes from the Worker."""
-        return self._fetch_with_fallback(
+        data = self._fetch_with_fallback(
             "/api/price-changes",
             f"{settings.fpl_api_base_url}{settings.bootstrap_endpoint}",
             "price_changes",
             ttl=300,  # Price changes checked more frequently
         )
+        return cast(dict[str, Any], data)
 
     def health_check(self) -> dict[str, Any]:
         """Check if the Worker is healthy."""
@@ -126,7 +133,7 @@ class CloudflareClient:
                 timeout=5,
             )
             resp.raise_for_status()
-            return resp.json()
+            return cast(dict[str, Any], resp.json())
         except Exception as exc:
             return {"status": "unhealthy", "error": str(exc)}
 

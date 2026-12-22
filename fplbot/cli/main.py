@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import typer
 from rich.console import Console
 from rich.table import Table
@@ -18,7 +20,7 @@ from fplbot.optimize.multi_gw import (
     solve_multi_gameweek,
 )
 from fplbot.optimize.single_period import solve_single_period
-from fplbot.transfers import recommend_transfers, get_transfer_summary
+from fplbot.transfers import get_transfer_summary, recommend_transfers
 
 app = typer.Typer(
     name="fplbot",
@@ -83,10 +85,12 @@ def optimize(
     chip_list = [c for c in chip_list if c in valid_chips]
 
     if single:
-        result = solve_single_period(budget=budget, players=players, solver=solver, use_ml=use_ml)
-        _print_single_result(result)
+        single_result = solve_single_period(
+            budget=budget, players=players, solver=solver, use_ml=use_ml
+        )
+        _print_single_result(single_result)
     else:
-        result = solve_multi_gameweek(
+        multi_result = solve_multi_gameweek(
             horizon=horizon,
             budget=budget,
             players=players,
@@ -94,7 +98,7 @@ def optimize(
             solver_time_limit=time_limit,
             use_ml=use_ml,
         )
-        _print_multi_result(result)
+        _print_multi_result(multi_result)
 
 
 @app.command()
@@ -199,8 +203,8 @@ def fixtures(team: str | None = typer.Option(None, "--team", help="Filter by tea
         )
         table.add_row(
             str(fx.gameweek),
-            fx.team_h,  # type: ignore[arg-type]  # team ids; we display as-is
-            fx.team_a,
+            str(fx.team_h),  # team ids; we display as-is
+            str(fx.team_a),
             fx.kickoff_time or "TBD",
             diff,
         )
@@ -208,7 +212,7 @@ def fixtures(team: str | None = typer.Option(None, "--team", help="Filter by tea
     console.print(table)
 
 
-def _print_single_result(result) -> None:
+def _print_single_result(result: Any) -> None:
     """Pretty-print a single-period OptimizationResult."""
     console.print(f"\n[bold green]Optimal Squad — {result.solver_status}[/bold green]")
     console.print(f"Total expected points: [bold]{result.total_expected_points}[/bold]")
@@ -256,7 +260,7 @@ def _print_single_result(result) -> None:
     console.print(table)
 
 
-def _print_multi_result(result) -> None:
+def _print_multi_result(result: Any) -> None:
     """Pretty-print a MultiGWResult."""
     console.print(
         f"\n[bold green]Multi-GW Plan — "

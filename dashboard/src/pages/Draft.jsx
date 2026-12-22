@@ -107,7 +107,8 @@ export function DraftPage() {
             draftedIds.add(bestPlayer.id);
             teamSquads[teamId].push(bestPlayer);
             posCounts[teamId][bestPlayer.position]++;
-            
+
+            const replacement = replacementValues[bestPlayer.position] || 0;
             picks.push({
               round,
               pick_in_round: order.indexOf(teamId) + 1,
@@ -118,7 +119,7 @@ export function DraftPage() {
               team_name: bestPlayer.team_name,
               price: bestPlayer.now_cost / 10,
               ep_next: bestPlayer.ep_next || 0,
-              vorp: bestPlayer.ep_next || 0 - (replacementValues[bestPlayer.position] || 0),
+              vorp: (bestPlayer.ep_next || 0) - replacement,
               is_my_pick: teamId === myTeam,
             });
           }

@@ -23,6 +23,7 @@ async function request(path: string, options: RequestInit = {}): Promise<any> {
 }
 
 export const api = {
+  workerUrl: WORKER_URL,
   health: () => request('/api/health'),
   bootstrap: () => request('/api/bootstrap'),
   players: () => request('/api/players'),

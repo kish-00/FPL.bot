@@ -29,7 +29,7 @@ export function TransfersPage() {
     try {
       // Call the Worker API - the Worker doesn't have a transfers endpoint yet,
       // so we use the bootstrap data and compute client-side
-      const response = await fetch(`${api.WORKER_URL.replace('/api', '')}/api/bootstrap`);
+      const response = await fetch(`${api.workerUrl}/api/bootstrap`);
       const bootstrap = await response.json();
       
       // Use the first 15 players as placeholder squad

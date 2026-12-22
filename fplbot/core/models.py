@@ -97,8 +97,8 @@ class Fixture(BaseModel):
     difficulty_h: int | None = None  # FPL fixture difficulty for home
     difficulty_a: int | None = None  # FPL fixture difficulty for away
 
-    @property
-    def is_home(self, team_id: int) -> bool:
+    def is_home_for(self, team_id: int) -> bool:
+        """Return True if the given team is playing at home in this fixture."""
         return self.team_h == team_id
 
 
@@ -119,7 +119,7 @@ class Squad:
     """An FPL squad: 15 players with formation constraints."""
 
     players: list[Player] = field(default_factory=list)
-    formation: tuple[int, int, int] = (1, 4, 4, 2)  # GK, DEF, MID, FWD
+    formation: tuple[int, int, int, int] = (1, 4, 4, 2)  # GK, DEF, MID, FWD
 
     @property
     def total_cost(self) -> float:

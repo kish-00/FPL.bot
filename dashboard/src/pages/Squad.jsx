@@ -16,33 +16,108 @@ export function SquadPage() {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(`${api.WORKER_URL.replace('/api', '')}/optimize`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          budget,
-          horizon,
-          use_ml: useMl,
-        }),
-      });
-      if (!response.ok) {
-        throw new Error('Optimization failed');
+      const bootstrap = await api.bootstrap();
+      const elements = (bootstrap.elements || []).filter(
+        (p) => p.status === 'a' && (p.ep_next || 0) > 0
+      );
+
+      // Greedy squad builder respecting FPL rules:
+      // 2 GK, 5 DEF, 5 MID, 3 FWD, max 3 per team, budget limit.
+      const quotas = [
+        [1, 2],
+        [2, 5],
+        [3, 5],
+        [4, 3],
+      ];
+      const teamCounts = {};
+      const squad = [];
+      let spent = 0;
+
+      for (const [etype, count] of quotas) {
+        const pool = elements
+          .filter((p) => p.element_type === etype && !squad.some((s) => s.id === p.id))
+          .sort((a, b) => (b.ep_next || 0) - (a.ep_next || 0));
+        let picked = 0;
+        for (const p of pool) {
+          if (picked >= count) break;
+          const price = p.now_cost / 10;
+          const team = p.team;
+          if ((teamCounts[team] || 0) >= 3) continue;
+          if (spent + price > budget) continue;
+          squad.push(p);
+          teamCounts[team] = (teamCounts[team] || 0) + 1;
+          spent += price;
+          picked += 1;
+        }
+        if (picked < count) {
+          throw new Error(
+            `Could not fill ${count} slots for position ${etype} within budget £${budget}m.`
+          );
+        }
       }
-      const data = await response.json();
-      setResult(data);
-    } catch (err) {
-      // Worker may not have POST endpoint; fall back to local computation message
+
+      // Starting XI: enforce FPL minimums (1 GK, 3 DEF, 2 MID, 1 FWD) then fill.
+      const minPlay = { 1: 1, 2: 3, 3: 2, 4: 1 };
+      const byPos = (t) =>
+        squad.filter((p) => p.element_type === t).sort((a, b) => (b.ep_next || 0) - (a.ep_next || 0));
+      const starters = [];
+      for (const [etype, n] of Object.entries(minPlay)) {
+        starters.push(...byPos(Number(etype)).slice(0, n));
+      }
+      const rest = squad
+        .filter((p) => !starters.some((s) => s.id === p.id))
+        .sort((a, b) => (b.ep_next || 0) - (a.ep_next || 0));
+      starters.push(...rest.slice(0, 11 - starters.length));
+
+      const bench = squad.filter((p) => !starters.some((s) => s.id === p.id));
+      const sortedStarters = [...starters].sort((a, b) => (b.ep_next || 0) - (a.ep_next || 0));
+      const captain = sortedStarters[0];
+      const vice = sortedStarters[1];
+      const totalXp = starters.reduce((sum, p) => sum + (p.ep_next || 0), 0) +
+        (captain?.ep_next || 0);
+
+      const toPlayer = (p) => ({
+        id: p.id,
+        web_name: p.web_name,
+        position: { 1: 'GK', 2: 'DEF', 3: 'MID', 4: 'FWD' }[p.element_type],
+        team_name: p.team_name || '',
+        price: p.now_cost / 10,
+        ep_next: p.ep_next || 0,
+      });
+
+      setResult({
+        total_expected_points: totalXp.toFixed(2),
+        total_cost: spent,
+        solve_time_seconds: '<0.1',
+        chips_used: {},
+        horizon: [
+          {
+            gameweek: 'next',
+            total_cost: spent,
+            itb: budget - spent,
+            chip: null,
+            starting_11: starters.map(toPlayer),
+            bench: bench.map(toPlayer),
+            transfers_in: [],
+            transfers_out: [],
+            captain: captain ? toPlayer(captain) : null,
+          },
+        ],
+      });
       setError(
-        'Direct Worker optimization not available. Use the CLI: fplbot optimize --horizon ' +
+        'Preview uses a greedy heuristic in the browser. For true MILP optimization ' +
+          'with chips and transfers, run: fplbot optimize --horizon ' +
           horizon +
           ' --budget ' +
           budget +
           (useMl ? ' --use-ml' : ''),
       );
+    } catch (err) {
+      setError(String(err.message || err));
     } finally {
       setLoading(false);
     }
-  }, [budget, horizon, useMl, api.WORKER_URL]);
+  }, [budget, horizon, useMl]);
 
   return (
     <div className="space-y-8">

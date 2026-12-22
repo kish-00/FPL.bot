@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 from fplbot.core.models import Player
 from fplbot.data.fetcher import fetch_players
-from fplbot.optimize.multi_gw import solve_multi_gameweek, ALL_CHIPS
+from fplbot.optimize.multi_gw import ALL_CHIPS, solve_multi_gameweek
 
 
 @dataclass
@@ -97,44 +97,48 @@ def recommend_transfers(
     # Extract transfer recommendations from the plan
     recommendations: list[TransferRecommendation] = []
     prev_squad_ids = {p.id for p in current_squad}
+    player_lookup = {p.id: p for p in players}
+    picks_per_gw: dict[int, int] = {}
 
     for plan in result.horizon:
         current_ids = prev_squad_ids
         next_ids = {p.id for p in plan.squad}
 
-        player_lookup = {p.id: p for p in players}
-
         out_ids = current_ids - next_ids
         in_ids = next_ids - current_ids
 
-        # Match transfers: pair each out with an in based on position
-        out_players = sorted(
-            [player_lookup[pid] for pid in out_ids if pid in player_lookup],
-            key=lambda p: (p.position, -p.ep_next or 0),
-        )
-        in_players = sorted(
-            [player_lookup[pid] for pid in in_ids if pid in player_lookup],
-            key=lambda p: (p.position, -(p.ep_next or 0)),
-            reverse=True,
-        )
+        out_players = [player_lookup[pid] for pid in out_ids if pid in player_lookup]
+        in_players = [player_lookup[pid] for pid in in_ids if pid in player_lookup]
 
-        n_transfers = min(len(out_players), len(in_players), max_transfers)
+        # Position-aware greedy matching: for each departing player, pick the
+        # incoming player that maximises xP gain, preferring the same position.
+        available_ins = list(in_players)
+        # Match the biggest losses first (lowest xP out).
+        out_players.sort(key=lambda p: p.ep_next or 0)
 
-        for i in range(n_transfers):
-            p_out = out_players[i]
-            p_in = in_players[i]
+        for p_out in out_players:
+            if not available_ins or picks_per_gw.get(plan.gameweek, 0) >= max_transfers:
+                break
+
+            same_pos = [p for p in available_ins if p.position == p_out.position]
+            candidates = same_pos or available_ins
+            p_in = max(
+                candidates,
+                key=lambda p: (p.ep_next or 0) - (p_out.ep_next or 0),
+            )
+            available_ins.remove(p_in)
 
             cost_delta = p_in.price - p_out.price
+            xp_gain = (p_in.ep_next or 0) - (p_out.ep_next or 0)
 
-            # Calculate expected point gain
-            out_xp = p_out.ep_next or 0
-            in_xp = p_in.ep_next or 0
-            xp_gain = in_xp - out_xp
-
-            # Transfer cost: 4 points if beyond free allowance
-            # Simplified: charge 4 points per transfer (conservative)
-            transfer_cost = 4
+            # First transfer in a GW uses the free transfer; extras cost 4 pts.
+            n_done = picks_per_gw.get(plan.gameweek, 0)
+            transfer_cost = 0 if n_done == 0 else 4
             net_gain = xp_gain - transfer_cost
+
+            # Skip transfers that lose points after the hit.
+            if net_gain <= 0:
+                continue
 
             reason = build_transfer_reason(p_out, p_in, xp_gain, cost_delta)
 
@@ -150,13 +154,14 @@ def recommend_transfers(
                     chip_used=plan.chip,
                 )
             )
+            picks_per_gw[plan.gameweek] = n_done + 1
 
         prev_squad_ids = next_ids
 
     return TransferPlanResult(
         gameweeks=[p.gameweek for p in result.horizon],
         total_expected_points=result.total_expected_points,
-        total_transfer_cost=result.total_transfer_cost_points,
+        total_transfer_cost=sum(r.transfer_cost for r in recommendations),
         recommendations=recommendations,
         chips_used=result.chips_used,
         squad_after=result.horizon[-1].squad if result.horizon else current_squad,

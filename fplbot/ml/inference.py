@@ -62,7 +62,7 @@ class ModelManager:
             if col not in df.columns:
                 df[col] = 0.0
         X = df[feature_cols].fillna(0).values.astype(np.float32)
-        return X
+        return np.asarray(X)
 
     def predict_xp(
         self,
