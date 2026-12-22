@@ -8,6 +8,7 @@ from rich.table import Table
 
 from fplbot.config import settings
 from fplbot.data.fetcher import fetch_fixtures, fetch_gameweeks, fetch_players
+from fplbot.draft import DraftState, simulate_draft
 from fplbot.ml.training import train_all_models
 from fplbot.optimize.multi_gw import (
     CHIP_BENCH_BOOST,
@@ -17,6 +18,7 @@ from fplbot.optimize.multi_gw import (
     solve_multi_gameweek,
 )
 from fplbot.optimize.single_period import solve_single_period
+from fplbot.transfers import recommend_transfers, get_transfer_summary
 
 app = typer.Typer(
     name="fplbot",
@@ -414,6 +416,201 @@ def ml_predict(
     except Exception as exc:
         console.print(f"[bold red]ML prediction failed:[/bold red] {exc}")
         console.print("Run 'fplbot train-ml' first to train models.")
+
+
+@app.command()
+def transfers(
+    horizon: int = typer.Option(
+        3,
+        "--horizon",
+        "-H",
+        help="Number of gameweeks to plan ahead.",
+    ),
+    budget: float = typer.Option(
+        settings.default_budget,
+        "--budget",
+        "-b",
+        help="Squad budget in millions (£).",
+    ),
+    use_ml: bool = typer.Option(
+        False,
+        "--use-ml",
+        help="Use ML model predictions instead of FPL ep_next.",
+    ),
+    max_transfers: int = typer.Option(
+        2,
+        "--max-transfers",
+        "-m",
+        help="Max transfers per gameweek to recommend.",
+    ),
+) -> None:
+    """Recommend weekly transfers for your current squad.
+
+    Requires knowing your current squad. Since the FPL API doesn't expose
+    your personal squad without authentication, this uses the first 15
+    players as a placeholder. Replace with your actual squad IDs.
+    """
+    console.print("[bold blue]FPL.bot Transfer Recommender[/bold blue]")
+    console.print(
+        f"Horizon: {horizon} GWs | Budget: £{budget}m | Max transfers/GW: {max_transfers}"
+    )
+    console.print()
+
+    players = fetch_players()
+    console.print(f"Loaded {len(players)} players from FPL API.\n")
+
+    # Placeholder: use top 15 players as "current squad"
+    # In production, this would come from FPL API authentication
+    current_squad = players[:15]
+    console.print("[yellow]Note:[/yellow] Using placeholder squad (top 15 players).")
+    console.print("To use your actual squad, pass player IDs to this command.\n")
+
+    result = recommend_transfers(
+        current_squad=current_squad,
+        horizon=horizon,
+        budget=budget,
+        use_ml=use_ml,
+        max_transfers=max_transfers,
+    )
+
+    console.print(get_transfer_summary(result))
+    console.print()
+
+    # Show final squad
+    console.print("[bold green]Final Squad after transfers:[/bold green]")
+    table = Table(title="Projected Squad")
+    table.add_column("Player", style="bold")
+    table.add_column("Pos", style="magenta")
+    table.add_column("Team", style="green")
+    table.add_column("Price", justify="right", style="yellow")
+    table.add_column("xP", justify="right", style="blue")
+
+    for p in result.squad_after:
+        table.add_row(
+            p.web_name,
+            p.position,
+            p.team_name,
+            f"£{p.price:.1f}",
+            f"{p.ep_next:.2f}",
+        )
+
+    console.print(table)
+
+
+@app.command()
+def draft(
+    total_teams: int = typer.Option(
+        10,
+        "--teams",
+        "-t",
+        help="Number of teams in the draft league.",
+    ),
+    my_team: int = typer.Option(
+        1,
+        "--my-team",
+        "-m",
+        help="Your team's draft position (1 = first pick).",
+    ),
+    n_rounds: int = typer.Option(
+        15,
+        "--rounds",
+        "-r",
+        help="Number of draft rounds.",
+    ),
+    use_ml: bool = typer.Option(
+        False,
+        "--use-ml",
+        help="Use ML model predictions instead of FPL ep_next.",
+    ),
+) -> None:
+    """Run a snake draft optimizer for FPL draft leagues.
+
+    Simulates a full draft and recommends the best pick at each turn
+    using value-based drafting (VBD) with positional scarcity.
+    """
+    console.print("[bold blue]FPL.bot Draft Optimizer[/bold blue]")
+    console.print(f"Teams: {total_teams} | Your position: #{my_team} | Rounds: {n_rounds}")
+    console.print()
+
+    players = fetch_players()
+    console.print(f"Loaded {len(players)} players from FPL API.\n")
+
+    # Simulate the draft
+    state = DraftState(
+        total_teams=total_teams,
+        my_team_id=my_team,
+    )
+
+    picks = simulate_draft(state, players, n_rounds=n_rounds)
+
+    # Show my picks
+    my_picks = [p for p in picks if p["is_my_pick"]]
+
+    console.print(f"[bold green]Your Draft Picks (Team #{my_team}):[/bold green]\n")
+
+    table = Table(title="My Draft Picks")
+    table.add_column("Round", style="cyan", justify="right")
+    table.add_column("Pick", style="cyan", justify="right")
+    table.add_column("Player", style="bold")
+    table.add_column("Pos", style="magenta")
+    table.add_column("Team", style="green")
+    table.add_column("Price", justify="right", style="yellow")
+    table.add_column("xP", justify="right", style="blue")
+    table.add_column("VORP", justify="right", style="green")
+
+    total_cost = 0.0
+    total_xp = 0.0
+    pos_counts = {"GK": 0, "DEF": 0, "MID": 0, "FWD": 0}
+
+    for pick in my_picks:
+        total_cost += pick["price"]
+        total_xp += pick["ep_next"] or 0
+        pos_counts[pick["position"]] += 1
+
+        table.add_row(
+            str(pick["round"]),
+            str(pick["pick_in_round"]),
+            pick["player_name"],
+            pick["position"],
+            pick["team_name"],
+            f"£{pick['price']:.1f}",
+            f"{pick['ep_next']:.2f}",
+            f"+{pick['vorp']:.1f}",
+        )
+
+    console.print(table)
+    console.print()
+    console.print(f"[bold]Total Cost:[/bold] £{total_cost:.1f}m")
+    console.print(f"[bold]Total xP:[/bold] {total_xp:.1f}")
+    console.print(
+        f"[bold]Squad:[/bold] {pos_counts['GK']}GK {pos_counts['DEF']}DEF "
+        f"{pos_counts['MID']}MID {pos_counts['FWD']}FWD"
+    )
+    console.print()
+
+    # Show full draft simulation (first 5 rounds)
+    console.print("[bold]Draft Simulation (first 5 rounds):[/bold]")
+    early_picks = [p for p in picks if p["round"] <= 5]
+    table = Table(title="Draft Board")
+    table.add_column("Rd", style="cyan", justify="right")
+    table.add_column("Pk", style="cyan", justify="right")
+    table.add_column("Tm", style="cyan", justify="right")
+    table.add_column("Player", style="bold")
+    table.add_column("Pos", style="magenta")
+    table.add_column("Price", justify="right", style="yellow")
+
+    for pick in early_picks:
+        marker = " ← YOU" if pick["is_my_pick"] else ""
+        table.add_row(
+            str(pick["round"]),
+            str(pick["pick_in_round"]),
+            str(pick["team_id"]),
+            pick["player_name"] + marker,
+            pick["position"],
+            f"£{pick['price']:.1f}",
+        )
+
+    console.print(table)
 
 
 if __name__ == "__main__":
