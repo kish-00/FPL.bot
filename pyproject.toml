@@ -9,7 +9,7 @@ description = "Fantasy Premier League optimizer — multi-gameweek squad plannin
 readme = "README.md"
 requires-python = ">=3.10"
 authors = [{ name = "FPL.bot contributors" }]
-license = "MIT"
+license = "Apache-2.0"
 dependencies = [
     "pandas>=2.0.0",
     "numpy>=1.24.0",

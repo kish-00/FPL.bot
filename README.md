@@ -124,4 +124,4 @@ export FPLBOT_WORKER_URL="https://fplbot-data-pipeline.fpl-bot.workers.dev"
 
 ## License
 
-MIT
+Apache-2.0
