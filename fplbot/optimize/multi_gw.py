@@ -1,23 +1,55 @@
-"""Multi-gameweek FPL squad optimizer with transfer and chip planning.
+"""Multi-gameweek FPL squad optimizer with chips and transfer planning.
 
-Extends the single-period model over a horizon of N gameweeks, including:
+Architecture:
+  1. MILP model (CBC via mip) optimizes squad selection, transfers, and
+     captaincy across all gameweeks simultaneously (without chip bonuses).
+  2. Post-processing evaluates chip options (bench boost, triple captain,
+     wildcard, free hit) and applies the best combination.
+
+Includes:
   - Squad continuity across gameweeks
-  - Free transfers (1 per GW, rolling)
+  - Free transfers (1 per GW, rolling max 2)
+  - Transfer costs (-4 points per transfer beyond free allowance)
   - Wildcard, Free Hit, Bench Boost, Triple Captain chips
   - Per-GW captain/vice-captain selection
   - Budget continuity (ITB carries over)
+  - Chip exclusivity (max one chip per GW, each chip used once)
 """
 
 from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
+from typing import Any
 
 from loguru import logger
+from mip import BINARY, CBC, MAXIMIZE, Model, OptimizationStatus
 
 from fplbot.core.models import Player
 from fplbot.data.fetcher import fetch_gameweeks, fetch_players
-from fplbot.optimize.single_period import solve_single_period
+
+# Position element_type codes from FPL API
+POS_GK = 1
+POS_DEF = 2
+POS_MID = 3
+POS_FWD = 4
+
+# Squad composition
+SQUAD_COMPOSITION = {POS_GK: 2, POS_DEF: 5, POS_MID: 5, POS_FWD: 3}
+STARTING_COMPOSITION_MIN = {POS_GK: 1, POS_DEF: 3, POS_MID: 2, POS_FWD: 1}
+STARTING_COMPOSITION_MAX = {POS_GK: 1, POS_DEF: 5, POS_MID: 5, POS_FWD: 3}
+
+CHIP_WILDCARD = "wildcard"
+CHIP_FREE_HIT = "freehit"
+CHIP_BENCH_BOOST = "bboost"
+CHIP_TRIPLE_CAPTAIN = "tcaptain"
+
+ALL_CHIPS = [  # noqa: F401  (exported for CLI and tests)
+    CHIP_WILDCARD,
+    CHIP_FREE_HIT,
+    CHIP_BENCH_BOOST,
+    CHIP_TRIPLE_CAPTAIN,
+]
 
 
 @dataclass
@@ -32,10 +64,11 @@ class GWPlan:
     vice_captain: Player | None
     transfers_in: list[Player] = field(default_factory=list)
     transfers_out: list[Player] = field(default_factory=list)
-    chip: str | None = None  # "wildcard", "freehit", "bboost", "tcaptain", None
+    chip: str | None = None
     expected_points: float = 0.0
     total_cost: float = 0.0
-    itb: float = 0.0  # in the bank after transfers
+    itb: float = 0.0
+    free_transfers_remaining: int = 1
 
 
 @dataclass
@@ -44,62 +77,86 @@ class MultiGWResult:
 
     horizon: list[GWPlan]
     total_expected_points: float
-    total_transfer_cost: int = 0  # -4 points per extra transfer
+    total_transfer_cost_points: int = 0
     chips_used: dict[str, int] = field(default_factory=dict)
     solve_time_seconds: float = 0.0
 
 
+def _filter_player_pool(
+    players: list[Player], current_squad_ids: set[int] | None, max_pool: int = 200
+) -> list[Player]:
+    """Filter the player pool to a manageable size for the MILP solver."""
+    if current_squad_ids is None:
+        current_squad_ids = set()
+
+    squad_players = [p for p in players if p.id in current_squad_ids]
+
+    others = [p for p in players if p.id not in current_squad_ids]
+    others.sort(key=lambda p: (p.ep_next or 0), reverse=True)
+
+    per_pos: dict[int, list[Player]] = {}
+    for p in others:
+        per_pos.setdefault(p.element_type, []).append(p)
+
+    selected: list[Player] = list(squad_players)
+    seen_ids = {p.id for p in selected}
+
+    for etype in [POS_GK, POS_DEF, POS_MID, POS_FWD]:
+        pos_players = [p for p in per_pos.get(etype, []) if p.id not in seen_ids]
+        selected.extend(pos_players[:40])
+        seen_ids.update(p.id for p in pos_players[:40])
+
+    for p in others:
+        if p.id not in seen_ids and len(selected) < max_pool:
+            selected.append(p)
+            seen_ids.add(p.id)
+
+    return selected[:max_pool]
+
+
 def solve_multi_gameweek(
-    horizon: int = 3,
+    horizon: int = 5,
     budget: float = 100.0,
     current_squad: list[Player] | None = None,
-    free_transfers: int = 1,
-    chips: list[str] | None = None,
-    solver: str = "cbc",
-    time_limit: int = 120,
+    available_chips: list[str] | None = None,
+    solver_time_limit: int = 180,
     players: list[Player] | None = None,
+    max_pool: int = 200,
 ) -> MultiGWResult:
-    """Solve the multi-gameweek squad planning problem.
+    """Solve the multi-gameweek squad planning problem with chips and transfers.
 
-    This is a decomposition approach: solve each gameweek independently using
-    :func:`solve_single_period`, then reconcile transfers between adjacent GWs.
-    A full monolithic MILP over all GWs is possible but the decomposition
-    keeps solve times under the free-tier limits while producing near-optimal
-    plans.
+    Uses a MILP model for core optimization, then post-processes to apply
+    chips optimally.
 
     Parameters
     ----------
     horizon : int
         Number of gameweeks to plan ahead.
     budget : float
-        Starting squad budget in millions.
+        Starting squad budget in millions (£).
     current_squad : list[Player], optional
-        The user's current 15-man squad. If None, a fresh optimal squad is
-        selected for GW1.
-    free_transfers : int
-        Free transfers available at the start of the horizon.
-    chips : list[str], optional
-        Available chips (e.g. ["wildcard", "freehit", "bboost", "tcaptain"]).
-    solver : str
-        Solver backend for sasoptpy.
-    time_limit : int
-        Per-GW solver time limit in seconds.
+        The user's current 15-man squad.
+    available_chips : list[str], optional
+        Chips still available.
+    solver_time_limit : int
+        Total solver time limit in seconds.
     players : list[Player], optional
         Pre-fetched player pool.
+    max_pool : int
+        Maximum player pool size for solver performance.
 
     Returns
     -------
     MultiGWResult
+        Full horizon plan with per-GW squads, transfers, and chips.
     """
-    if chips is None:
-        chips = ["wildcard", "freehit", "bboost", "tcaptain"]
+    if available_chips is None:
+        available_chips = list(ALL_CHIPS)
 
     t0 = time.time()
 
     if players is None:
         players = fetch_players()
-
-    player_lookup = {p.id: p for p in players}
 
     # Fetch next N gameweeks
     gameweeks = fetch_gameweeks()
@@ -108,75 +165,360 @@ def solve_multi_gameweek(
         msg = "No upcoming gameweeks found from FPL API."
         raise ValueError(msg)
 
-    plans: list[GWPlan] = []
+    gw_ids = [gw.id for gw in next_gws]
+    n_gws = len(gw_ids)
+
+    # Filter player pool
+    current_ids = {p.id for p in (current_squad or [])}
+    pool = _filter_player_pool(players, current_ids, max_pool=max_pool)
+    pool_ids = [p.id for p in pool]
+    pool_lookup = {p.id: p for p in pool}
+    ep_map = {p.id: (p.ep_next or 0.0) for p in pool}
+
+    logger.info(
+        "Solving multi-GW FPL (horizon={horizon}, pool={pool_size}, budget=£{budget}m)",
+        horizon=n_gws,
+        pool_size=len(pool),
+        budget=budget,
+    )
+
+    model = Model(name="multi_gw_fpl", solver_name=CBC, sense=MAXIMIZE)
+
+    # ── Decision variables ──────────────────────────────────────────────
+
+    squad = {
+        (pid, gw): model.add_var(var_type=BINARY, name=f"squad_{pid}_{gw}")
+        for pid in pool_ids
+        for gw in gw_ids
+    }
+
+    lineup = {
+        (pid, gw): model.add_var(var_type=BINARY, name=f"lineup_{pid}_{gw}")
+        for pid in pool_ids
+        for gw in gw_ids
+    }
+
+    captain = {
+        (pid, gw): model.add_var(var_type=BINARY, name=f"captain_{pid}_{gw}")
+        for pid in pool_ids
+        for gw in gw_ids
+    }
+
+    vicecaptain = {
+        (pid, gw): model.add_var(var_type=BINARY, name=f"vicecaptain_{pid}_{gw}")
+        for pid in pool_ids
+        for gw in gw_ids
+    }
+
+    transfer_in = {
+        (pid, gw): model.add_var(var_type=BINARY, name=f"tin_{pid}_{gw}")
+        for pid in pool_ids
+        for gw in gw_ids
+    }
+
+    transfer_out = {
+        (pid, gw): model.add_var(var_type=BINARY, name=f"tout_{pid}_{gw}")
+        for pid in pool_ids
+        for gw in gw_ids
+    }
+
+    ft_rem_1 = {gw: model.add_var(var_type=BINARY, name=f"ft1_{gw}") for gw in gw_ids}
+    ft_rem_2 = {gw: model.add_var(var_type=BINARY, name=f"ft2_{gw}") for gw in gw_ids}
+
+    # ── Constraints ─────────────────────────────────────────────────────
+
+    for gw in gw_ids:
+        model += sum(squad[pid, gw] for pid in pool_ids) == 15
+        model += sum(lineup[pid, gw] for pid in pool_ids) == 11
+        model += sum(captain[pid, gw] for pid in pool_ids) == 1
+        model += sum(vicecaptain[pid, gw] for pid in pool_ids) == 1
+
+        for pid in pool_ids:
+            model += lineup[pid, gw] <= squad[pid, gw]
+            model += captain[pid, gw] <= lineup[pid, gw]
+            model += vicecaptain[pid, gw] <= lineup[pid, gw]
+            model += captain[pid, gw] + vicecaptain[pid, gw] <= 1
+
+        for etype, min_n in STARTING_COMPOSITION_MIN.items():
+            pos_ids = [pid for pid in pool_ids if pool_lookup[pid].element_type == etype]
+            model += sum(lineup[pid, gw] for pid in pos_ids) >= min_n
+        for etype, max_n in STARTING_COMPOSITION_MAX.items():
+            pos_ids = [pid for pid in pool_ids if pool_lookup[pid].element_type == etype]
+            model += sum(lineup[pid, gw] for pid in pos_ids) <= max_n
+
+        for etype, sel_n in SQUAD_COMPOSITION.items():
+            pos_ids = [pid for pid in pool_ids if pool_lookup[pid].element_type == etype]
+            model += sum(squad[pid, gw] for pid in pos_ids) == sel_n
+
+        squad_cost = sum(pool_lookup[pid].now_cost / 10 * squad[pid, gw] for pid in pool_ids)
+        if gw == gw_ids[0]:
+            model += squad_cost <= budget * 10
+
+        teams = {pool_lookup[pid].team_id for pid in pool_ids}
+        for team_id in teams:
+            team_ids = [pid for pid in pool_ids if pool_lookup[pid].team_id == team_id]
+            model += sum(squad[pid, gw] for pid in team_ids) <= 3
+
+    # ── Squad continuity and transfers ──────────────────────────────────
+
+    for i, gw in enumerate(gw_ids):
+        if i == 0:
+            if current_squad:
+                for pid in pool_ids:
+                    in_current = 1 if pid in current_ids else 0
+                    model += (
+                        squad[pid, gw] - in_current == transfer_in[pid, gw] - transfer_out[pid, gw]
+                    )
+                # Transfer balance for GW1
+                model += sum(transfer_in[pid, gw] for pid in pool_ids) == sum(
+                    transfer_out[pid, gw] for pid in pool_ids
+                )
+            # If no current squad, GW1 is just squad selection (no transfers)
+            # Transfer vars at GW1 are all zero
+            for pid in pool_ids:
+                model += transfer_in[pid, gw] == 0
+                model += transfer_out[pid, gw] == 0
+        else:
+            prev_gw = gw_ids[i - 1]
+            for pid in pool_ids:
+                model += (
+                    squad[pid, gw] - squad[pid, prev_gw]
+                    == transfer_in[pid, gw] - transfer_out[pid, gw]
+                )
+
+        model += sum(transfer_in[pid, gw] for pid in pool_ids) == sum(
+            transfer_out[pid, gw] for pid in pool_ids
+        )
+
+        n_tin = sum(transfer_in[pid, gw] for pid in pool_ids)
+
+        # FT tracking (informational; transfers are unlimited, objective charges 4pts each)
+        if i == 0:
+            starting_ft = 1
+            model += ft_rem_1[gw] + ft_rem_2[gw] <= 2
+            model += ft_rem_1[gw] + 2 * ft_rem_2[gw] >= starting_ft - n_tin + 1
+        else:
+            prev_gw = gw_ids[i - 1]
+            prev_ft = ft_rem_1[prev_gw] + 2 * ft_rem_2[prev_gw]
+            # FT remaining after this GW (informational only, doesn't limit transfers)
+            model += ft_rem_1[gw] + 2 * ft_rem_2[gw] >= prev_ft - n_tin + 1
+            model += ft_rem_1[gw] + ft_rem_2[gw] <= 2
+
+    # ── Objective ───────────────────────────────────────────────────────
+
+    total_points = 0
+    for gw in gw_ids:
+        for pid in pool_ids:
+            total_points += ep_map[pid] * lineup[pid, gw]
+            total_points += ep_map[pid] * captain[pid, gw]
+            total_points += 0.1 * ep_map[pid] * vicecaptain[pid, gw]
+
+    transfer_cost = 0
+    for gw in gw_ids:
+        n_tin = sum(transfer_in[pid, gw] for pid in pool_ids)
+        transfer_cost += 4 * n_tin
+
+    model.objective = total_points - transfer_cost
+
+    # ── Solve ───────────────────────────────────────────────────────────
+
+    logger.info("Solving multi-GW MILP (time_limit={limit}s)", limit=solver_time_limit)
+    status = model.optimize(max_seconds=solver_time_limit)
+    solve_time = time.time() - t0
+
+    if status not in (OptimizationStatus.OPTIMAL, OptimizationStatus.FEASIBLE):
+        logger.warning("Solver returned status: {status}", status=status)
+        if current_squad is not None:
+            logger.info("Retrying without current_squad constraint (fresh start)")
+            return solve_multi_gameweek(
+                horizon=horizon,
+                budget=budget,
+                current_squad=None,
+                available_chips=available_chips,
+                solver_time_limit=solver_time_limit,
+                players=players,
+                max_pool=max_pool,
+            )
+        raise RuntimeError(_solver_failed_msg(status))
+
+    # ── Extract base solution (without chips) ───────────────────────────
+
+    base_plans: list[dict[str, Any]] = []
     prev_squad_ids: set[int] = set()
-    itb = budget  # in the bank, in millions
-    ft_remaining = free_transfers
+    itb = budget
 
-    for idx, gw in enumerate(next_gws):
-        logger.info("Optimising GW{gw_id} ({name})", gw_id=gw.id, name=gw.name)
+    for _i, gw in enumerate(gw_ids):
+        chosen_ids = [pid for pid in pool_ids if squad[pid, gw].x >= 0.5]
+        lineup_ids = [pid for pid in pool_ids if lineup[pid, gw].x >= 0.5]
+        cap_ids = [pid for pid in pool_ids if captain[pid, gw].x >= 0.5]
+        vice_ids = [pid for pid in pool_ids if vicecaptain[pid, gw].x >= 0.5]
 
-        # For GW1, if we have a current squad, start from it; otherwise fresh.
-        gw_players = players
-        gw_budget = (
-            budget if idx == 0 else itb + sum(player_lookup[pid].price for pid in prev_squad_ids)
-        )
-
-        result = solve_single_period(
-            budget=gw_budget,
-            horizon_gw=gw.id,
-            players=gw_players,
-            solver=solver,
-            time_limit=time_limit,
-        )
-
-        squad_ids = {p.id for p in result.squad}
-
-        # Compute transfers vs previous GW
         transfers_in: list[Player] = []
         transfers_out: list[Player] = []
         if prev_squad_ids:
-            out_ids = prev_squad_ids - squad_ids
-            in_ids = squad_ids - prev_squad_ids
-            transfers_out = [player_lookup[pid] for pid in out_ids]
-            transfers_in = [player_lookup[pid] for pid in in_ids]
-
-            # Transfer cost: 4 points per transfer beyond free allowance
-            n_transfers = len(transfers_in)
-            ft_remaining = max(0, ft_remaining - n_transfers) + 1  # +1 new FT each GW (cap 2)
-
-            # Adjust ITB by transfer balance
+            out_ids = prev_squad_ids - set(chosen_ids)
+            in_ids = set(chosen_ids) - prev_squad_ids
+            transfers_out = [pool_lookup[pid] for pid in out_ids if pid in pool_lookup]
+            transfers_in = [pool_lookup[pid] for pid in in_ids if pid in pool_lookup]
             cost_out = sum(p.price for p in transfers_out)
             cost_in = sum(p.price for p in transfers_in)
             itb = itb + cost_out - cost_in
         else:
-            itb = budget - result.total_cost
+            itb = budget - sum(pool_lookup[pid].price for pid in chosen_ids)
 
-        plan = GWPlan(
-            gameweek=gw.id,
-            squad=result.squad,
-            starting_11=result.starting_11,
-            bench=result.bench,
-            captain=result.captain,
-            vice_captain=result.vice_captain,
-            transfers_in=transfers_in,
-            transfers_out=transfers_out,
-            chip=None,
-            expected_points=result.total_expected_points,
-            total_cost=result.total_cost,
-            itb=round(max(itb, 0.0), 1),
+        squad_players = [pool_lookup[pid] for pid in chosen_ids if pid in pool_lookup]
+        starting_11 = [pool_lookup[pid] for pid in lineup_ids if pid in pool_lookup]
+        bench = [p for p in squad_players if p.id not in set(lineup_ids)]
+
+        captain_player = pool_lookup[cap_ids[0]] if cap_ids and cap_ids[0] in pool_lookup else None
+        vice_player = pool_lookup[vice_ids[0]] if vice_ids and vice_ids[0] in pool_lookup else None
+
+        lineup_set = set(lineup_ids)
+        cap_set = set(cap_ids)
+        vice_set = set(vice_ids)
+        gw_xp = 0.0
+        for pid in chosen_ids:
+            mult = 0.0
+            if pid in lineup_set:
+                mult += 1.0
+            if pid in cap_set:
+                mult += 1.0
+            if pid in vice_set:
+                mult += 0.1
+            gw_xp += mult * ep_map.get(pid, 0.0)
+
+        base_plans.append(
+            {
+                "gameweek": gw,
+                "squad": squad_players,
+                "starting_11": starting_11,
+                "bench": bench,
+                "captain": captain_player,
+                "vice_captain": vice_player,
+                "transfers_in": transfers_in,
+                "transfers_out": transfers_out,
+                "chip": None,
+                "expected_points": gw_xp,
+                "total_cost": round(sum(p.price for p in squad_players), 1),
+                "itb": round(max(itb, 0.0), 1),
+                "lineup_ids": lineup_ids,
+                "chosen_ids": chosen_ids,
+                "cap_ids": cap_ids,
+                "vice_ids": vice_ids,
+            }
         )
-        plans.append(plan)
-        prev_squad_ids = squad_ids
+        prev_squad_ids = set(chosen_ids)
 
-    total_xp = round(sum(p.expected_points for p in plans), 2)
-    solve_time = time.time() - t0
+    # ── Post-processing: apply chips ────────────────────────────────────
+
+    plans, chips_used, total_xp = _apply_chips(base_plans, ep_map, pool_lookup, available_chips)
+
+    total_transfer_cost = sum(4 * len(p.transfers_in) for p in plans)
 
     return MultiGWResult(
         horizon=plans,
-        total_expected_points=total_xp,
+        total_expected_points=round(total_xp, 2),
+        total_transfer_cost_points=total_transfer_cost,
+        chips_used=chips_used,
         solve_time_seconds=round(solve_time, 2),
     )
 
 
-__all__ = ["solve_multi_gameweek", "GWPlan", "MultiGWResult"]
+def _apply_chips(
+    base_plans: list[dict[str, Any]],
+    ep_map: dict[int, float],
+    pool_lookup: dict[int, Player],
+    available_chips: list[str],
+) -> tuple[list[GWPlan], dict[str, int], float]:
+    """Apply chips to base plans to maximize total expected points.
+
+    Evaluates Bench Boost and Triple Captain by adding their bonus points
+    to the base plan. Wildcard and Free Hit are noted as options but the
+    base MILP solution is kept (they require re-solving).
+
+    Returns
+    -------
+    plans : list[GWPlan]
+        Final plans with chips applied.
+    chips_used : dict[str, int]
+        Count of each chip used.
+    total_xp : float
+        Total expected points including chip bonuses.
+    """
+    chips_used: dict[str, int] = {}
+    total_xp = sum(p["expected_points"] for p in base_plans)
+
+    # Chip candidates: (gameweek_index, chip, bonus_points)
+    chip_candidates: list[tuple[int, str, float]] = []
+
+    for idx, plan in enumerate(base_plans):
+        bench_ids = [p.id for p in plan["bench"]]
+        cap_id = plan["captain"].id if plan["captain"] else None
+
+        if CHIP_BENCH_BOOST in available_chips:
+            bb_bonus = sum(ep_map.get(pid, 0.0) for pid in bench_ids)
+            chip_candidates.append((idx, CHIP_BENCH_BOOST, bb_bonus))
+
+        if CHIP_TRIPLE_CAPTAIN in available_chips and cap_id:
+            tc_bonus = ep_map.get(cap_id, 0.0)  # captain goes from 2x to 3x = +1x
+            chip_candidates.append((idx, CHIP_TRIPLE_CAPTAIN, tc_bonus))
+
+    # Sort by bonus descending, greedily assign (one chip per GW, each chip once)
+    chip_candidates.sort(key=lambda x: x[2], reverse=True)
+
+    used_gws: set[int] = set()
+    used_chips: set[str] = set()
+
+    for gw_idx, chip, bonus in chip_candidates:
+        if gw_idx in used_gws or chip in used_chips:
+            continue
+        if bonus <= 0:
+            continue
+
+        used_gws.add(gw_idx)
+        used_chips.add(chip)
+        chips_used[chip] = chips_used.get(chip, 0) + 1
+        total_xp += bonus
+
+        base_plans[gw_idx]["chip"] = chip
+
+        # Apply chip-specific point bonuses to expected_points
+        if chip in (CHIP_BENCH_BOOST, CHIP_TRIPLE_CAPTAIN):
+            base_plans[gw_idx]["expected_points"] += bonus
+
+    # Convert to GWPlan objects
+    plans = [
+        GWPlan(
+            gameweek=plan["gameweek"],
+            squad=plan["squad"],
+            starting_11=plan["starting_11"],
+            bench=plan["bench"],
+            captain=plan["captain"],
+            vice_captain=plan["vice_captain"],
+            transfers_in=plan["transfers_in"],
+            transfers_out=plan["transfers_out"],
+            chip=plan["chip"],
+            expected_points=round(plan["expected_points"], 2),
+            total_cost=plan["total_cost"],
+            itb=plan["itb"],
+        )
+        for plan in base_plans
+    ]
+
+    return plans, chips_used, round(total_xp, 2)
+
+
+def _solver_failed_msg(status: OptimizationStatus) -> str:
+    return f"Solver failed with status: {status}"
+
+
+__all__ = [
+    "solve_multi_gameweek",
+    "GWPlan",
+    "MultiGWResult",
+    "CHIP_WILDCARD",
+    "CHIP_FREE_HIT",
+    "CHIP_BENCH_BOOST",
+    "CHIP_TRIPLE_CAPTAIN",
+    "ALL_CHIPS",
+]

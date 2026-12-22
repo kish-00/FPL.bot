@@ -8,7 +8,14 @@ from rich.table import Table
 
 from fplbot.config import settings
 from fplbot.data.fetcher import fetch_fixtures, fetch_gameweeks, fetch_players
-from fplbot.optimize.multi_gw import solve_multi_gameweek
+from fplbot.optimize.multi_gw import (
+    ALL_CHIPS,
+    CHIP_BENCH_BOOST,
+    CHIP_FREE_HIT,
+    CHIP_TRIPLE_CAPTAIN,
+    CHIP_WILDCARD,
+    solve_multi_gameweek,
+)
 from fplbot.optimize.single_period import solve_single_period
 
 app = typer.Typer(
@@ -45,12 +52,28 @@ def optimize(
         "--single",
         help="Optimise a single gameweek instead of a horizon.",
     ),
+    chips: str = typer.Option(
+        "wildcard,freehit,bboost,tcaptain",
+        "--chips",
+        "-c",
+        help="Comma-separated list of available chips (wildcard,freehit,bboost,tcaptain).",
+    ),
+    time_limit: int = typer.Option(
+        180,
+        "--time-limit",
+        "-t",
+        help="Solver time limit in seconds.",
+    ),
 ) -> None:
     """Run the squad optimizer and print results."""
     console.print(f"[bold blue]FPL.bot[/bold blue] — optimising squad (budget=£{budget}m)")
 
     players = fetch_players()
     console.print(f"Loaded {len(players)} players from FPL API.")
+
+    chip_list = [c.strip() for c in chips.split(",") if c.strip()]
+    valid_chips = {CHIP_WILDCARD, CHIP_FREE_HIT, CHIP_BENCH_BOOST, CHIP_TRIPLE_CAPTAIN}
+    chip_list = [c for c in chip_list if c in valid_chips]
 
     if single:
         result = solve_single_period(budget=budget, players=players, solver=solver)
@@ -60,7 +83,8 @@ def optimize(
             horizon=horizon,
             budget=budget,
             players=players,
-            solver=solver,
+            available_chips=chip_list,
+            solver_time_limit=time_limit,
         )
         _print_multi_result(result)
 
@@ -231,16 +255,21 @@ def _print_multi_result(result) -> None:
         f"{result.horizon[0].gameweek} → {result.horizon[-1].gameweek}[/bold green]"
     )
     console.print(f"Total expected points: [bold]{result.total_expected_points}[/bold]")
-    console.print(f"Solve time: [bold]{result.solve_time_seconds}s[/bold]\n")
+    console.print(f"Solve time: [bold]{result.solve_time_seconds}s[/bold]")
+    if result.chips_used:
+        chips_str = ", ".join(f"{k}×{v}" for k, v in result.chips_used.items())
+        console.print(f"Chips used: [bold]{chips_str}[/bold]")
+    console.print()
 
     for plan in result.horizon:
         cap = plan.captain.web_name if plan.captain else "–"
+        chip_str = f" | Chip: [bold]{plan.chip}[/bold]" if plan.chip else ""
         console.print(
             f"[bold]GW{plan.gameweek}[/bold] — "
             f"xP: {plan.expected_points:.2f} | "
             f"Cost: £{plan.total_cost:.1f} | "
             f"ITB: £{plan.itb:.1f} | "
-            f"C: {cap}"
+            f"C: {cap}{chip_str}"
         )
         if plan.transfers_in:
             in_names = ", ".join(p.web_name for p in plan.transfers_in)

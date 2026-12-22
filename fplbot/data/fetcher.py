@@ -105,57 +105,112 @@ def fetch_players(client: FPLClient | None = None) -> list[Player]:
     Uses the Cloudflare Worker as primary source, falls back to direct FPL API.
     """
     cf_client = get_cloudflare_client()
-    raw_players = cf_client.get_players()
+    bootstrap = cf_client.get_bootstrap()
 
-    if raw_players:
-        # Reconstruct bootstrap structure from raw player list
-        teams_map: dict[int, str] = {}
-        type_map: dict[int, str] = {}
-        elements = []
-        for p in raw_players:
-            elements.append(p)
-            tid = p.get("team")
-            if tid and tid not in teams_map:
-                teams_map[tid] = p.get("team_name", "Unknown")
-            et = p.get("element_type")
-            if et and et not in type_map:
-                type_map[et] = p.get("position", "UNK")
+    if bootstrap:
+        # Bootstrap has elements, teams, and element_types - use directly
+        elements, teams, types = bootstrap_to_dataframes(bootstrap)
 
-        # Build a minimal bootstrap dict for the existing conversion logic
-        bootstrap = {
-            "elements": elements,
-            "teams": [{"id": k, "name": v} for k, v in teams_map.items()],
-            "element_types": [{"id": k, "singular_name_short": v} for k, v in type_map.items()],
-        }
-    else:
-        # Fall back to direct FPL API
-        client = client or FPLClient()
-        bootstrap = client.get_bootstrap()
+        teams_map = teams.set_index("id")["name"].to_dict()
+        type_map = types.set_index("id")["singular_name_short"].to_dict()
+        # FPL API returns 'GKP' for goalkeepers; normalise to 'GK' for our models.
+        position_aliases = {"GKP": "GK"}
 
+        def _int_or_none(val) -> int | None:
+            """Safely convert a possibly-NaN value to int or None."""
+            try:
+                v = float(val)
+            except (TypeError, ValueError):
+                return None
+            if v != v:  # NaN check
+                return None
+            return int(v)
+
+        def _float_or_none(val) -> float:
+            """Safely convert a possibly-NaN value to float, defaulting to 0.0."""
+            try:
+                v = float(val)
+            except (TypeError, ValueError):
+                return 0.0
+            if v != v:  # NaN check
+                return 0.0
+            return v
+
+        players: list[Player] = []
+        for _, row in elements.iterrows():
+            pos = type_map.get(row["element_type"], "UNK")
+            pos = position_aliases.get(pos, pos)
+            players.append(
+                Player(
+                    id=int(row["id"]),
+                    web_name=row["web_name"],
+                    first_name=row["first_name"],
+                    last_name=row["second_name"],
+                    team_name=teams_map.get(int(row["team"]), "Unknown"),
+                    position=pos,  # type: ignore[arg-type]
+                    price=round(_float_or_none(row["now_cost"]) / 10, 1),
+                    now_cost=int(_float_or_none(row["now_cost"])),
+                    element_type=int(row["element_type"]),
+                    team_id=int(row["team"]),
+                    status=str(row.get("status", "a")),
+                    chance_of_playing_next_round=_int_or_none(
+                        row.get("chance_of_playing_next_round")
+                    ),
+                    chance_of_playing_this_round=_int_or_none(
+                        row.get("chance_of_playing_this_round")
+                    ),
+                    selected_by_percent=_float_or_none(row.get("selected_by_percent", 0.0)),
+                    form=_float_or_none(row.get("form", 0.0)),
+                    points_per_game=_float_or_none(row.get("points_per_game", 0.0)),
+                    ict_index=_float_or_none(row.get("ict_index", 0.0)),
+                    ep_this=_float_or_none(row.get("ep_this", 0.0)),
+                    ep_next=_float_or_none(row.get("ep_next", 0.0)),
+                    minutes=int(_float_or_none(row.get("minutes", 0))),
+                    goals_scored=int(_float_or_none(row.get("goals_scored", 0))),
+                    assists=int(_float_or_none(row.get("assists", 0))),
+                    clean_sheets=int(_float_or_none(row.get("clean_sheets", 0))),
+                    goals_conceded=int(_float_or_none(row.get("goals_conceded", 0))),
+                    bonus=int(_float_or_none(row.get("bonus", 0))),
+                    bps=int(_float_or_none(row.get("bps", 0))),
+                    influence=_float_or_none(row.get("influence", 0.0)),
+                    creativity=_float_or_none(row.get("creativity", 0.0)),
+                    threat=_float_or_none(row.get("threat", 0.0)),
+                    transfers_in=int(_float_or_none(row.get("transfers_in", 0))),
+                    transfers_out=int(_float_or_none(row.get("transfers_out", 0))),
+                    transfers_in_event=int(_float_or_none(row.get("transfers_in_event", 0))),
+                    transfers_out_event=int(_float_or_none(row.get("transfers_out_event", 0))),
+                    news=str(row.get("news", "") or ""),
+                    news_dt=str(row.get("news_dt", "")) if row.get("news_dt") else None,
+                    cost_change_start=_float_or_none(row.get("cost_change_start", 0.0)),
+                    cost_change_event=_float_or_none(row.get("cost_change_event", 0.0)),
+                )
+            )
+        return players
+
+    # Fall back to direct FPL API
+    client = client or FPLClient()
+    bootstrap = client.get_bootstrap()
     elements, teams, types = bootstrap_to_dataframes(bootstrap)
 
     teams_map = teams.set_index("id")["name"].to_dict()
     type_map = types.set_index("id")["singular_name_short"].to_dict()
-    # FPL API returns 'GKP' for goalkeepers; normalise to 'GK' for our models.
     position_aliases = {"GKP": "GK"}
 
-    def _int_or_none(val) -> int | None:
-        """Safely convert a possibly-NaN value to int or None."""
+    def _int_or_none_fb(val) -> int | None:
         try:
             v = float(val)
         except (TypeError, ValueError):
             return None
-        if v != v:  # NaN check
+        if v != v:
             return None
         return int(v)
 
-    def _float_or_none(val) -> float:
-        """Safely convert a possibly-NaN value to float, defaulting to 0.0."""
+    def _float_or_none_fb(val) -> float:
         try:
             v = float(val)
         except (TypeError, ValueError):
             return 0.0
-        if v != v:  # NaN check
+        if v != v:
             return 0.0
         return v
 
@@ -171,37 +226,41 @@ def fetch_players(client: FPLClient | None = None) -> list[Player]:
                 last_name=row["second_name"],
                 team_name=teams_map.get(int(row["team"]), "Unknown"),
                 position=pos,  # type: ignore[arg-type]
-                price=round(_float_or_none(row["now_cost"]) / 10, 1),
-                now_cost=int(_float_or_none(row["now_cost"])),
+                price=round(_float_or_none_fb(row["now_cost"]) / 10, 1),
+                now_cost=int(_float_or_none_fb(row["now_cost"])),
                 element_type=int(row["element_type"]),
                 team_id=int(row["team"]),
                 status=str(row.get("status", "a")),
-                chance_of_playing_next_round=_int_or_none(row.get("chance_of_playing_next_round")),
-                chance_of_playing_this_round=_int_or_none(row.get("chance_of_playing_this_round")),
-                selected_by_percent=_float_or_none(row.get("selected_by_percent", 0.0)),
-                form=_float_or_none(row.get("form", 0.0)),
-                points_per_game=_float_or_none(row.get("points_per_game", 0.0)),
-                ict_index=_float_or_none(row.get("ict_index", 0.0)),
-                ep_this=_float_or_none(row.get("ep_this", 0.0)),
-                ep_next=_float_or_none(row.get("ep_next", 0.0)),
-                minutes=int(_float_or_none(row.get("minutes", 0))),
-                goals_scored=int(_float_or_none(row.get("goals_scored", 0))),
-                assists=int(_float_or_none(row.get("assists", 0))),
-                clean_sheets=int(_float_or_none(row.get("clean_sheets", 0))),
-                goals_conceded=int(_float_or_none(row.get("goals_conceded", 0))),
-                bonus=int(_float_or_none(row.get("bonus", 0))),
-                bps=int(_float_or_none(row.get("bps", 0))),
-                influence=_float_or_none(row.get("influence", 0.0)),
-                creativity=_float_or_none(row.get("creativity", 0.0)),
-                threat=_float_or_none(row.get("threat", 0.0)),
-                transfers_in=int(_float_or_none(row.get("transfers_in", 0))),
-                transfers_out=int(_float_or_none(row.get("transfers_out", 0))),
-                transfers_in_event=int(_float_or_none(row.get("transfers_in_event", 0))),
-                transfers_out_event=int(_float_or_none(row.get("transfers_out_event", 0))),
+                chance_of_playing_next_round=_int_or_none_fb(
+                    row.get("chance_of_playing_next_round")
+                ),
+                chance_of_playing_this_round=_int_or_none_fb(
+                    row.get("chance_of_playing_this_round")
+                ),
+                selected_by_percent=_float_or_none_fb(row.get("selected_by_percent", 0.0)),
+                form=_float_or_none_fb(row.get("form", 0.0)),
+                points_per_game=_float_or_none_fb(row.get("points_per_game", 0.0)),
+                ict_index=_float_or_none_fb(row.get("ict_index", 0.0)),
+                ep_this=_float_or_none_fb(row.get("ep_this", 0.0)),
+                ep_next=_float_or_none_fb(row.get("ep_next", 0.0)),
+                minutes=int(_float_or_none_fb(row.get("minutes", 0))),
+                goals_scored=int(_float_or_none_fb(row.get("goals_scored", 0))),
+                assists=int(_float_or_none_fb(row.get("assists", 0))),
+                clean_sheets=int(_float_or_none_fb(row.get("clean_sheets", 0))),
+                goals_conceded=int(_float_or_none_fb(row.get("goals_conceded", 0))),
+                bonus=int(_float_or_none_fb(row.get("bonus", 0))),
+                bps=int(_float_or_none_fb(row.get("bps", 0))),
+                influence=_float_or_none_fb(row.get("influence", 0.0)),
+                creativity=_float_or_none_fb(row.get("creativity", 0.0)),
+                threat=_float_or_none_fb(row.get("threat", 0.0)),
+                transfers_in=int(_float_or_none_fb(row.get("transfers_in", 0))),
+                transfers_out=int(_float_or_none_fb(row.get("transfers_out", 0))),
+                transfers_in_event=int(_float_or_none_fb(row.get("transfers_in_event", 0))),
+                transfers_out_event=int(_float_or_none_fb(row.get("transfers_out_event", 0))),
                 news=str(row.get("news", "") or ""),
                 news_dt=str(row.get("news_dt", "")) if row.get("news_dt") else None,
-                cost_change_start=_float_or_none(row.get("cost_change_start", 0.0)),
-                cost_change_event=_float_or_none(row.get("cost_change_event", 0.0)),
+                cost_change_start=_float_or_none_fb(row.get("cost_change_start", 0.0)),
+                cost_change_event=_float_or_none_fb(row.get("cost_change_event", 0.0)),
             )
         )
     return players
