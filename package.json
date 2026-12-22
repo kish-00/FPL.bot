@@ -1,0 +1,31 @@
+{
+  "name": "fpl.bot",
+  "version": "1.0.0",
+  "description": "A Fantasy Premier League optimization suite — build optimal squads, plan transfers across multiple gameweeks, and get ML-powered player predictions. Built for the free tier: **Python + CBC solver + Cloudflare Workers/Pages**.",
+  "main": "index.js",
+  "directories": {
+    "test": "tests"
+  },
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kish-00/FPL.bot.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/kish-00/FPL.bot/issues"
+  },
+  "homepage": "https://github.com/kish-00/FPL.bot#readme",
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "typescript": "^7.1.2",
+    "wrangler": "^4.177.0"
+  }
+}

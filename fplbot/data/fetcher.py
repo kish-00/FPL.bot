@@ -1,4 +1,8 @@
-"""Data fetching from the FPL API and local caches."""
+"""Data fetching from the FPL API and local caches.
+
+Uses the Cloudflare Worker data pipeline as the primary source,
+with automatic fallback to the direct FPL API.
+"""
 
 from __future__ import annotations
 
@@ -13,6 +17,7 @@ from loguru import logger
 
 from fplbot.config import settings
 from fplbot.core.models import Fixture, Gameweek, Player
+from fplbot.data.cloudflare import get_cloudflare_client
 
 
 class FPLClient:
@@ -95,9 +100,38 @@ def bootstrap_to_dataframes(
 
 
 def fetch_players(client: FPLClient | None = None) -> list[Player]:
-    """Fetch all players from the FPL API and return as Player models."""
-    client = client or FPLClient()
-    bootstrap = client.get_bootstrap()
+    """Fetch all players from the FPL API and return as Player models.
+
+    Uses the Cloudflare Worker as primary source, falls back to direct FPL API.
+    """
+    cf_client = get_cloudflare_client()
+    raw_players = cf_client.get_players()
+
+    if raw_players:
+        # Reconstruct bootstrap structure from raw player list
+        teams_map: dict[int, str] = {}
+        type_map: dict[int, str] = {}
+        elements = []
+        for p in raw_players:
+            elements.append(p)
+            tid = p.get("team")
+            if tid and tid not in teams_map:
+                teams_map[tid] = p.get("team_name", "Unknown")
+            et = p.get("element_type")
+            if et and et not in type_map:
+                type_map[et] = p.get("position", "UNK")
+
+        # Build a minimal bootstrap dict for the existing conversion logic
+        bootstrap = {
+            "elements": elements,
+            "teams": [{"id": k, "name": v} for k, v in teams_map.items()],
+            "element_types": [{"id": k, "singular_name_short": v} for k, v in type_map.items()],
+        }
+    else:
+        # Fall back to direct FPL API
+        client = client or FPLClient()
+        bootstrap = client.get_bootstrap()
+
     elements, teams, types = bootstrap_to_dataframes(bootstrap)
 
     teams_map = teams.set_index("id")["name"].to_dict()
@@ -174,7 +208,30 @@ def fetch_players(client: FPLClient | None = None) -> list[Player]:
 
 
 def fetch_gameweeks(client: FPLClient | None = None) -> list[Gameweek]:
-    """Fetch all gameweeks from the FPL API."""
+    """Fetch all gameweeks from the FPL API.
+
+    Uses the Cloudflare Worker as primary source, falls back to direct FPL API.
+    """
+    cf_client = get_cloudflare_client()
+    events = cf_client.get_gameweeks()
+
+    if events:
+        gameweeks: list[Gameweek] = []
+        for ev in events:
+            gameweeks.append(
+                Gameweek(
+                    id=int(ev["id"]),
+                    name=str(ev.get("name", f"GW{ev['id']}")),
+                    deadline_time=str(ev["deadline_time"]),
+                    is_current=bool(ev.get("is_current", False)),
+                    is_next=bool(ev.get("is_next", False)),
+                    is_previous=bool(ev.get("is_previous", False)),
+                    average_entry_score=int(ev.get("average_entry_score", 0) or 0),
+                )
+            )
+        return gameweeks
+
+    # Fall back to direct FPL API
     client = client or FPLClient()
     bootstrap = client.get_bootstrap()
     events = bootstrap.get("events", [])
@@ -195,7 +252,41 @@ def fetch_gameweeks(client: FPLClient | None = None) -> list[Gameweek]:
 
 
 def fetch_fixtures(client: FPLClient | None = None) -> list[Fixture]:
-    """Fetch all fixtures from the FPL API."""
+    """Fetch all fixtures from the FPL API.
+
+    Uses the Cloudflare Worker as primary source, falls back to direct FPL API.
+    """
+    cf_client = get_cloudflare_client()
+    raw = cf_client.get_fixtures()
+
+    if raw:
+        fixtures: list[Fixture] = []
+        for fx in raw:
+            fixtures.append(
+                Fixture(
+                    id=int(fx["id"]),
+                    gameweek=int(fx["event"]),
+                    team_h=int(fx["team_h"]),
+                    team_a=int(fx["team_a"]),
+                    team_h_score=(
+                        int(fx["team_h_score"]) if fx.get("team_h_score") is not None else None
+                    ),
+                    team_a_score=(
+                        int(fx["team_a_score"]) if fx.get("team_a_score") is not None else None
+                    ),
+                    finished=bool(fx.get("finished", False)),
+                    kickoff_time=str(fx["kickoff_time"]) if fx.get("kickoff_time") else None,
+                    difficulty_h=(
+                        int(fx["difficulty_h"]) if fx.get("difficulty_h") is not None else None
+                    ),
+                    difficulty_a=(
+                        int(fx["difficulty_a"]) if fx.get("difficulty_a") is not None else None
+                    ),
+                )
+            )
+        return fixtures
+
+    # Fall back to direct FPL API
     client = client or FPLClient()
     raw = client.get_fixtures()
     fixtures: list[Fixture] = []

@@ -185,8 +185,7 @@ def _print_single_result(result) -> None:
 
     if result.captain:
         console.print(
-            f"[bold]Captain:[/bold] {result.captain.web_name} "
-            f"({result.captain.team_name})"
+            f"[bold]Captain:[/bold] {result.captain.web_name} " f"({result.captain.team_name})"
         )
     if result.vice_captain:
         console.print(

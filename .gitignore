@@ -15,12 +15,16 @@ var/
 *.egg-info/
 .installed.cfg
 *.egg
+fplbot.egg-info/
 
 # Virtual environments
 .venv/
 venv/
 env/
 ENV/
+
+# Cloudflare CLI cache
+.cloudflare/
 
 # IDE
 .vscode/
@@ -39,6 +43,12 @@ Thumbs.db
 data/*.csv
 *.mps
 solution*.txt
+
+# Node.js / Cloudflare Worker
+node_modules/
+dist/
+.wrangler/
+package-lock.json
 
 # Environment
 .env

@@ -1,0 +1,28 @@
+{
+  "$schema": "https://cloudflareworkers.com/schemas/wrangler.json",
+  "name": "fplbot-data-pipeline",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-22",
+  "observability": {
+    "enabled": true
+  },
+  "kv_namespaces": [
+    {
+      "binding": "FPL_KV",
+      "id": "926db7e48c4248fba965a3dd8f1a0238",
+      "preview_id": "926db7e48c4248fba965a3dd8f1a0238"
+    }
+  ],
+  "triggers": {
+    "crons": [
+      "0 */6 * * *",
+      "0 18 * * 4",
+      "0 10 * * 6"
+    ]
+  },
+  "vars": {
+    "FPL_API_BASE_URL": "https://fantasy.premierleague.com/api",
+    "UNDERSTAT_BASE_URL": "https://understat.com",
+    "CACHE_TTL_SECONDS": "3600"
+  }
+}
