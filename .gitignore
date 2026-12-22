@@ -1,7 +1,48 @@
-.idea/
-.ipynb_checkpoints/
-fpl.botEnv/
-notebooks/.ipynb_checkpoints/
-notebooks/gk.mps
-notebooks/solution.txt
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+parts/
+var/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+.venv/
 venv/
+env/
+ENV/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Data / cache
+.cache/
+.ruff_cache/
+data/*.csv
+*.mps
+solution*.txt
+
+# Environment
+.env
+.env.local
+
+# Logs
+*.log
