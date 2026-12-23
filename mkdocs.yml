@@ -1,0 +1,26 @@
+site_name: FPL.bot
+site_description: Fantasy Premier League squad optimization, transfer planning, and ML predictions
+repo_url: https://github.com/kish-00/FPL.bot
+repo_name: kish-00/FPL.bot
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - content.code.copy
+
+nav:
+  - Home: index.md
+  - Quickstart: quickstart.md
+  - CLI Reference: cli-reference.md
+  - Configuration: configuration.md
+  - Testing Locally: testing.md
+  - Architecture: architecture.md
+  - Deployment: deployment.md
+  - Contributing: https://github.com/kish-00/FPL.bot/blob/main/CONTRIBUTING.md
+
+markdown_extensions:
+  - admonition
+  - pymdownx.superfences
+  - toc:
+      permalink: true

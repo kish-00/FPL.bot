@@ -1,17 +1,16 @@
-# FPL.bot Architecture
+# Architecture
 
-## Overview
+FPL.bot fetches live data from the official Fantasy Premier League API, solves squad-selection MILPs with the open-source CBC solver (via `mip`), trains local ML models for expected-points/minutes/price-change prediction, and ships a React dashboard plus a Cloudflare Worker data pipeline.
 
-FPL.bot is a Fantasy Premier League optimization suite. It fetches live data
-from the official FPL API, solves squad-selection MILPs with the open-source
-CBC solver (via the `mip` Python package), trains ML models for expected-points
-prediction, and ships a React dashboard plus a Cloudflare Worker data pipeline.
+For installation and usage, start with the [Quickstart](quickstart.md); for configuration see [Configuration](configuration.md).
 
-```
+## High-level overview
+
+```text
 ┌──────────────────────────┐      ┌────────────────────────────┐
 │ Cloudflare Worker        │      │ Python package (fplbot/)   │
 │ fplbot-data-pipeline     │◄────►│  data → optimize → ml      │
-│ (cron refresh + REST)    │      │  transfers / draft         │
+│ (cron refresh + REST)    │      │  transfers / draft / cli   │
 └──────────┬───────────────┘      └────────────┬───────────────┘
            │                                   │
            ▼                                   ▼
@@ -22,44 +21,79 @@ prediction, and ships a React dashboard plus a Cloudflare Worker data pipeline.
 
 ## Directory layout
 
-```
+```text
 FPL.bot/
 ├── fplbot/                  # Python package (canonical)
 │   ├── config.py            # pydantic-settings configuration
 │   ├── core/models.py       # Player, Team, Squad, Fixture, OptimizationResult
 │   ├── data/
-│   │   ├── fetcher.py       # FPL API client + Worker fallback
-│   │   └── cloudflare.py    # Cloudflare Worker client
+│   │   ├── fetcher.py       # FPL API client + disk cache + JSON → models
+│   │   └── cloudflare.py    # Worker client with direct-API fallback
 │   ├── optimize/
 │   │   ├── single_period.py # 1-GW squad MILP (mip + CBC)
 │   │   └── multi_gw.py      # N-GW MILP: transfers, chips, captaincy
-│   ├── ml/                  # Features, models, training, inference
-│   ├── transfers.py         # Transfer recommender
-│   ├── draft.py             # Snake-draft optimizer (VBD)
+│   ├── ml/                  # features.py, models.py, training.py, inference.py
+│   ├── transfers.py         # Weekly transfer recommender
+│   ├── draft.py             # Snake-draft optimizer (VBD / VORP)
 │   └── cli/main.py          # Typer CLI entrypoint
 ├── src/                     # Cloudflare Worker (TypeScript)
 ├── dashboard/               # React + Vite + Tailwind frontend
-├── tests/                   # pytest suite
-├── data/                    # Local data (input.csv)
+├── tests/                   # pytest suite (synthetic data)
+├── data/                    # Local data (legacy input.csv)
 ├── notebooks/               # Original exploratory notebooks
-├── docs/                    # Documentation
+├── models/                  # Trained ML artifacts (git-ignored)
+├── docs/                    # Guides
 ├── pyproject.toml           # Python package metadata
 ├── wrangler.jsonc           # Worker configuration
-└── .github/workflows/ci.yml # GitHub Actions CI
+├── Makefile                 # Dev shortcuts
+└── .github/workflows/ci.yml # GitHub Actions CI + deploy
 ```
 
 ## Data flow
 
-1. `fplbot.data.fetcher.FPLClient` calls
-   `https://fantasy.premierleague.com/api/bootstrap-static/` and caches the
-   JSON on disk. If `FPLBOT_WORKER_URL` is set, the Cloudflare Worker is
-   queried first and the direct API is the fallback.
-2. Raw JSON is converted into `Player`, `Team`, `Fixture`, and `Gameweek`
-   models (`fplbot.core.models`).
-3. `fplbot.optimize.*` solves the squad/lineup/transfer MILP with `mip`+CBC.
-   Chips (bench boost, triple captain) are evaluated in post-processing.
-4. `fplbot.ml.*` builds features from the same data and trains
-   scikit-learn models (xP, minutes, price change), optionally exported to
-   ONNX for cheap inference.
-5. `fplbot.transfers` and `fplbot.draft` sit on top of the optimizer for
-   weekly recommendations and draft-league picks.
+1. `fplbot.data.fetcher.fetch_players()` / `fetch_gameweeks()` / `fetch_fixtures()` call `CloudflareClient`. If `FPLBOT_WORKER_URL` is configured, the Worker is queried first, with automatic fallback to the direct FPL API (`https://fantasy.premierleague.com/api/bootstrap-static/` and `/fixtures/`). `FPLClient` caches raw JSON on disk in `.cache/` for one hour.
+2. Raw JSON is converted into `Player`, `Gameweek`, and `Fixture` models (`fplbot.core.models`; FPL's `GKP` is normalized to `GK`, `now_cost` tenths to `price` in £m).
+3. `fplbot.optimize.single_period.solve_single_period` maximizes `ep_next` (or ML xP with `use_ml=True`) subject to squad composition, valid formation, budget, and captain/vice-captain selection.
+4. `fplbot.optimize.multi_gw.solve_multi_gameweek` solves an N-GW MILP with squad continuity, 1 free transfer per GW (rolling max 2), −4 point paid-transfer penalty, ITB carryover, and captaincy. Chip effects (Bench Boost, Triple Captain) are evaluated in post-processing; Wildcard and Free Hit are represented as plan options with one chip per GW and each chip usable once.
+5. `fplbot.ml.*` builds features from player data, trains three scikit-learn models (`XPModel`, `MinutesModel`, `PriceChangeModel`), and can export them to ONNX. Model files are stored in `models/` and loaded by `ModelManager`.
+6. `fplbot.transfers` builds on the multi-GW optimizer to produce specific out → in recommendations; `fplbot.draft` simulates a snake draft using value over replacement player (VORP) and positional scarcity.
+
+## Cloudflare Worker (`src/`)
+
+`wrangler.jsonc` configures the `fplbot-data-pipeline` Worker with `FPL_KV` and three cron triggers (every 6 hours for FPL data, plus Thursday/Saturday Understat xG refreshes).
+
+| Endpoint | Source |
+|---|---|
+| `GET /api/bootstrap` | Cached `/bootstrap-static/` |
+| `GET /api/players` | `bootstrap.elements` |
+| `GET /api/fixtures` | Cached `/fixtures/` |
+| `GET /api/gameweeks` | `bootstrap.events` |
+| `GET /api/price-changes` | Diff of current prices vs `price_snapshot` in KV |
+| `GET /api/xg` | Cached Understat player data |
+| `GET /api/health` | `{ status: "ok", ts }` |
+
+All responses include CORS headers (`Access-Control-Allow-Origin: *`). See [Deployment](deployment.md) for running and deploying the Worker.
+
+## Dashboard (`dashboard/`)
+
+React 18 + Vite + Tailwind CSS, routed in `dashboard/src/App.jsx`:
+
+| Route | Page |
+|---|---|
+| `/` | Home — overview stats and health |
+| `/squad` | Squad view |
+| `/players` | Player explorer |
+| `/gameweeks` | Gameweek schedule |
+| `/ml` | ML predictions |
+| `/transfers` | Transfer recommendations |
+| `/draft` | Draft tools |
+
+`dashboard/src/lib/api.ts` reads `VITE_WORKER_URL` (defaulting to the deployed Worker) and gracefully handles fetch errors.
+
+## Configuration & extension points
+
+- Add a CLI command in `fplbot/cli/main.py` and wrap a reusable function from `fplbot/`.
+- Add optimizer constraints in `fplbot/optimize/` with matching invariant tests in `tests/`.
+- Add Worker endpoints in `src/index.ts` and corresponding routes in `dashboard/src/`.
+
+See [CONTRIBUTING.md](../CONTRIBUTING.md) for the development workflow and [Testing locally](testing.md) for verification commands.
