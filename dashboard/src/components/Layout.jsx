@@ -8,8 +8,8 @@ const navItems = [
   { path: '/players', label: 'Players', icon: Search },
   { path: '/gameweeks', label: 'Gameweeks', icon: BarChart2 },
   { path: '/ml', label: 'ML Predictions', icon: TrendingUp },
-  { path: '/transfers', label: 'Transfers', icon: FiArrowRight },
-  { path: '/draft', label: 'Draft Optimizer', icon: FiUser },
+  { path: '/transfers', label: 'Transfers', icon: ArrowRight },
+  { path: '/draft', label: 'Draft Optimizer', icon: User },
 ];
 
 export function Navbar() {
