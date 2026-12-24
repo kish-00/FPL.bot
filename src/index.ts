@@ -1,16 +1,21 @@
 export interface Env {
-  // KV namespace configured in production Cloudflare dashboard
-  // Local/dev uses in-memory storage below
+  // Optional KV namespace. When bound, cache + plan + run state persist across
+  // Worker isolates and cold starts. Falls back to in-memory Maps when unbound.
+  FPL_KV?: KVNamespace;
 }
 
 const FPL_API_BASE = "https://fantasy.premierleague.com/api";
 const CACHE_TTL = 3600; // 1 hour
+const DEFAULT_PLAN_KEY = "agent_plan";
 
-// ── In-memory cache (replaces KV for dev/local) ────────────────────────
+// ── Cache: KV when bound, in-memory otherwise ───────────────────────────
 
 const memoryCache = new Map<string, { data: string; expiry: number }>();
 
-async function getCached(key: string): Promise<string | null> {
+async function getCached(env: Env, key: string): Promise<string | null> {
+  if (env.FPL_KV) {
+    return env.FPL_KV.get(key);
+  }
   const entry = memoryCache.get(key);
   if (!entry) return null;
   if (Date.now() > entry.expiry) {
@@ -20,16 +25,21 @@ async function getCached(key: string): Promise<string | null> {
   return entry.data;
 }
 
-async function setCached(key: string, value: string, ttlSeconds: number): Promise<void> {
+async function setCached(env: Env, key: string, value: string, ttlSeconds: number): Promise<void> {
+  if (env.FPL_KV) {
+    await env.FPL_KV.put(key, value, { expirationTtl: Math.max(60, ttlSeconds) });
+    return;
+  }
   memoryCache.set(key, { data: value, expiry: Date.now() + ttlSeconds * 1000 });
 }
 
 async function fetchWithCache<T>(
+  env: Env,
   key: string,
   url: string,
   ttlSeconds: number = CACHE_TTL
 ): Promise<T> {
-  const cached = await getCached(key);
+  const cached = await getCached(env, key);
   if (cached) {
     try {
       return JSON.parse(cached) as T;
@@ -42,11 +52,11 @@ async function fetchWithCache<T>(
     throw new Error(`Fetch failed: ${resp.status} ${resp.statusText}`);
   }
   const data = await resp.json();
-  await setCached(key, JSON.stringify(data), ttlSeconds);
+  await setCached(env, key, JSON.stringify(data), ttlSeconds);
   return data as T;
 }
 
-// ── In-memory plan/run storage (replaces KV agent_plan) ───────────────
+// ── Plan/run storage: KV when bound, in-memory otherwise ────────────────
 
 interface PlanData {
   gameweek?: number;
@@ -67,21 +77,43 @@ interface RunRecord {
 const planStorage = new Map<string, PlanData>();
 const runStorage = new Map<string, RunRecord>();
 
-const DEFAULT_PLAN_KEY = "agent_plan";
+async function getPlan(env: Env): Promise<PlanData | string | null> {
+  if (env.FPL_KV) {
+    return env.FPL_KV.get(DEFAULT_PLAN_KEY);
+  }
+  return planStorage.get(DEFAULT_PLAN_KEY) ?? null;
+}
+
+async function setPlan(env: Env, plan: PlanData): Promise<void> {
+  if (env.FPL_KV) {
+    await env.FPL_KV.put(DEFAULT_PLAN_KEY, JSON.stringify(plan));
+    return;
+  }
+  planStorage.set(DEFAULT_PLAN_KEY, plan);
+}
+
+async function getRun(env: Env, runId: string): Promise<RunRecord | string | null> {
+  if (env.FPL_KV) {
+    return env.FPL_KV.get(`run:${runId}`);
+  }
+  return runStorage.get(runId) ?? null;
+}
+
+async function setRun(env: Env, record: RunRecord): Promise<void> {
+  if (env.FPL_KV) {
+    await env.FPL_KV.put(`run:${record.id}`, JSON.stringify(record), {
+      expirationTtl: 86400,
+    });
+    return;
+  }
+  runStorage.set(record.id, record);
+}
 
 // ── Scheduled trigger ──────────────────────────────────────────────────
 
 export default {
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    const cron = controller.cron;
-
-    if (cron.includes("*/6")) {
-      ctx.waitUntil(refreshFplData());
-    } else if (cron.includes("18 * * 4")) {
-      ctx.waitUntil(refreshFplData());
-    } else if (cron.includes("10 * * 6")) {
-      ctx.waitUntil(refreshFplData());
-    }
+    ctx.waitUntil(refreshFplData(env));
   },
 
   // ── HTTP handlers ────────────────────────────────────────────────────
@@ -95,7 +127,7 @@ export default {
       return new Response(null, {
         headers: {
           "Access-Control-Allow-Origin": "*",
-          "Access-Control-Allow-Methods": "GET, OPTIONS",
+          "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
           "Access-Control-Allow-Headers": "Content-Type",
         },
       });
@@ -103,57 +135,56 @@ export default {
 
     // API routes
     if (path === "/api/bootstrap") {
-      return handleBootstrap();
+      return handleBootstrap(env);
     }
     if (path === "/api/players") {
-      return handlePlayers();
+      return handlePlayers(env);
     }
     if (path === "/api/fixtures") {
-      return handleFixtures();
+      return handleFixtures(env);
     }
     if (path === "/api/gameweeks") {
-      return handleGameweeks();
+      return handleGameweeks(env);
     }
     if (path === "/api/price-changes") {
-      return handlePriceChanges();
+      return handlePriceChanges(env);
     }
     if (path === "/api/xg") {
-      return handleXg();
+      return handleXg(env);
     }
     if (path === "/api/health") {
-      return new Response(JSON.stringify({ status: "ok", ts: Date.now() }), {
-        headers: { "Content-Type": "application/json" },
-      });
+      return corsJson({ status: "ok", ts: Date.now(), kv: Boolean(env.FPL_KV) });
     }
 
     // Agent plan API
     if (path === "/api/plan") {
       if (request.method === "GET") {
-        return handleGetPlan();
+        return handleGetPlan(env);
       }
       if (request.method === "POST") {
-        return handlePostPlan(request);
+        return handlePostPlan(request, env);
       }
     }
     const runMatch = path.match(/^\/api\/run\/([^/]+)$/);
     if (runMatch && request.method === "GET") {
-      return handleGetRun(runMatch[1]);
+      return handleGetRun(runMatch[1], env);
     }
     if (path === "/api/run" && request.method === "POST") {
-      return handlePostRun(request);
+      return handlePostRun(request, env);
     }
 
     return new Response(JSON.stringify({ error: "not found" }), {
       status: 404,
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
     });
   },
 };
 
 // ── Route handlers ─────────────────────────────────────────────────────
 
-async function handleBootstrap(): Promise<Response> {
+async function handleBootstrap(env: Env): Promise<Response> {
   const data = await fetchWithCache<Record<string, unknown>>(
+    env,
     "bootstrap",
     `${FPL_API_BASE}/bootstrap-static/`,
     CACHE_TTL
@@ -161,8 +192,9 @@ async function handleBootstrap(): Promise<Response> {
   return corsJson(data);
 }
 
-async function handlePlayers(): Promise<Response> {
+async function handlePlayers(env: Env): Promise<Response> {
   const bootstrap = await fetchWithCache<{ elements: unknown[] }>(
+    env,
     "bootstrap",
     `${FPL_API_BASE}/bootstrap-static/`,
     CACHE_TTL
@@ -170,8 +202,9 @@ async function handlePlayers(): Promise<Response> {
   return corsJson(bootstrap.elements);
 }
 
-async function handleFixtures(): Promise<Response> {
+async function handleFixtures(env: Env): Promise<Response> {
   const data = await fetchWithCache<unknown>(
+    env,
     "fixtures",
     `${FPL_API_BASE}/fixtures/`,
     CACHE_TTL
@@ -179,8 +212,9 @@ async function handleFixtures(): Promise<Response> {
   return corsJson(data);
 }
 
-async function handleGameweeks(): Promise<Response> {
+async function handleGameweeks(env: Env): Promise<Response> {
   const bootstrap = await fetchWithCache<{ events: unknown[] }>(
+    env,
     "bootstrap",
     `${FPL_API_BASE}/bootstrap-static/`,
     CACHE_TTL
@@ -188,15 +222,16 @@ async function handleGameweeks(): Promise<Response> {
   return corsJson(bootstrap.events);
 }
 
-async function handlePriceChanges(): Promise<Response> {
+async function handlePriceChanges(env: Env): Promise<Response> {
   const current = await fetchWithCache<{ elements: unknown[] }>(
+    env,
     "bootstrap",
     `${FPL_API_BASE}/bootstrap-static/`,
     CACHE_TTL
   );
   const currentElements: unknown[] = current.elements;
 
-  const prevRaw = await getCached("price_snapshot");
+  const prevRaw = await getCached(env, "price_snapshot");
   const changes: Array<{
     id: number;
     web_name: string;
@@ -238,13 +273,14 @@ async function handlePriceChanges(): Promise<Response> {
     now_cost: e.now_cost,
     web_name: e.web_name,
   }));
-  await setCached("price_snapshot", JSON.stringify(snapshot), CACHE_TTL);
+  await setCached(env, "price_snapshot", JSON.stringify(snapshot), CACHE_TTL);
 
   return corsJson({ changes, count: changes.length });
 }
 
-async function handleXg(): Promise<Response> {
+async function handleXg(env: Env): Promise<Response> {
   const data = await fetchWithCache<unknown>(
+    env,
     "understat",
     "https://understat.com/api/v1/players",
     CACHE_TTL * 24
@@ -254,26 +290,33 @@ async function handleXg(): Promise<Response> {
 
 // ── Agent plan API ─────────────────────────────────────────────────────
 
-async function handleGetPlan(): Promise<Response> {
-  const raw = planStorage.get(DEFAULT_PLAN_KEY);
+async function handleGetPlan(env: Env): Promise<Response> {
+  const raw = await getPlan(env);
   if (!raw) {
     return corsJson({ error: "no plan published yet", plan: null }, 404);
+  }
+  if (typeof raw === "string") {
+    try {
+      return corsJson(JSON.parse(raw));
+    } catch {
+      return corsJson({ error: "stored plan is corrupt" }, 500);
+    }
   }
   return corsJson(raw);
 }
 
-async function handlePostPlan(request: Request): Promise<Response> {
+async function handlePostPlan(request: Request, env: Env): Promise<Response> {
   let body: unknown;
   try {
     body = await request.json();
   } catch {
     return corsJson({ error: "invalid JSON body" }, 400);
   }
-  planStorage.set(DEFAULT_PLAN_KEY, body as PlanData);
+  await setPlan(env, body as PlanData);
   return corsJson({ ok: true, stored: true });
 }
 
-async function handlePostRun(request: Request): Promise<Response> {
+async function handlePostRun(request: Request, env: Env): Promise<Response> {
   let body: unknown;
   try {
     body = await request.json();
@@ -287,23 +330,31 @@ async function handlePostRun(request: Request): Promise<Response> {
     createdAt: Date.now(),
     request: body,
   };
-  runStorage.set(runId, record);
+  await setRun(env, record);
   return corsJson({ ok: true, runId, status: "queued" }, 202);
 }
 
-async function handleGetRun(runId: string): Promise<Response> {
-  const raw = runStorage.get(runId);
+async function handleGetRun(runId: string, env: Env): Promise<Response> {
+  const raw = await getRun(env, runId);
   if (!raw) {
     return corsJson({ error: "run not found" }, 404);
+  }
+  if (typeof raw === "string") {
+    try {
+      return corsJson(JSON.parse(raw));
+    } catch {
+      return corsJson({ error: "stored run is corrupt" }, 500);
+    }
   }
   return corsJson(raw);
 }
 
 // ── Data refresh jobs ──────────────────────────────────────────────────
 
-async function refreshFplData(): Promise<void> {
+async function refreshFplData(env: Env): Promise<void> {
   console.log("[FPL] Refreshing bootstrap data...");
   await fetchWithCache<Record<string, unknown>>(
+    env,
     "bootstrap",
     `${FPL_API_BASE}/bootstrap-static/`,
     CACHE_TTL
@@ -311,6 +362,7 @@ async function refreshFplData(): Promise<void> {
 
   console.log("[FPL] Refreshing fixtures...");
   await fetchWithCache<unknown>(
+    env,
     "fixtures",
     `${FPL_API_BASE}/fixtures/`,
     CACHE_TTL
@@ -327,7 +379,7 @@ function corsJson(data: unknown, status = 200): Response {
     headers: {
       "Content-Type": "application/json",
       "Access-Control-Allow-Origin": "*",
-      "Cache-Control": `public, max-age=${CACHE_TTL}`,
+      "Cache-Control": "no-store",
     },
   });
 }

@@ -6,13 +6,10 @@
   "observability": {
     "enabled": true
   },
-  "triggers": {
-    "crons": [
-      "0 */6 * * *",
-      "0 18 * * 4",
-      "0 10 * * 6"
-    ]
-  },
+  // KV namespace binding is added by the deploy step:
+  //   npx wrangler kv namespace create FPL_KV
+  //   -> paste returned id into kv_namespaces below
+  // Without a binding the Worker falls back to in-memory storage.
   "vars": {
     "FPL_API_BASE_URL": "https://fantasy.premierleague.com/api",
     "UNDERSTAT_BASE_URL": "https://understat.com",

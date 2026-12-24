@@ -1,0 +1,138 @@
+{
+  "name": "FPL.bot Agent Network",
+  "description": "An autonomous Fantasy Premier League (FPL) agent network that observes the live game state, recommends transfers, captaincy and chip timing, explains its reasoning, and exposes itself through a public agentic website. Recommend-first by default: no writes to the FPL account without explicit confirmation.",
+  "version": "1.0.0",
+  "created": "2026-12-24",
+  "updated": "2027-01-08",
+  "spec": "open-agentic-web",
+  "network": {
+    "id": "fplbot-agent-network",
+    "entrypoint": "/agent",
+    "homepage": "https://fplbot-dashboard.pages.dev/agent"
+  },
+  "agents": [
+    {
+      "id": "manager",
+      "name": "FPL Manager Agent",
+      "type": "manager",
+      "description": "Owns the weekly observe -> orient -> decide -> act -> journal loop. Delegates to specialist agents and emits a complete weekly plan (transfers, captaincy, chip timing) with rationales.",
+      "capabilities": [
+        "weekly-plan",
+        "decision-journal",
+        "idempotent-rerun",
+        "dry-run-by-default"
+      ],
+      "invocation": {
+        "type": "http",
+        "endpoint": "https://fplbot-data-pipeline.fpl-bot.workers.dev/api/run",
+        "method": "POST"
+      },
+      "delegatesTo": ["data", "strategy", "optimization", "publisher"]
+    },
+    {
+      "id": "data",
+      "name": "Data Agent",
+      "type": "specialist",
+      "description": "Fetches, caches and validates FPL API responses (bootstrap-static, fixtures, element summaries, entry state). Public-data-only reads; authenticated /my-team/ read via a local Playwright session.",
+      "capabilities": [
+        "fetch-fpl-api",
+        "cache-management",
+        "schema-validation",
+        "fixture-difficulty-matrix"
+      ],
+      "invocation": {
+        "type": "http",
+        "endpoint": "https://fplbot-data-pipeline.fpl-bot.workers.dev"
+      },
+      "dataSources": [
+        "https://fantasy.premierleague.com/api/bootstrap-static/",
+        "https://fantasy.premierleague.com/api/fixtures/",
+        "https://fantasy.premierleague.com/api/element-summary/{player_id}/",
+        "https://fantasy.premierleague.com/api/my-team/{entry_id}/"
+      ]
+    },
+    {
+      "id": "strategy",
+      "name": "Strategy Agent",
+      "type": "specialist",
+      "description": "Scores transfer candidates (sell/buy), captaincy and chip signals using interpretable, weighted features held in config. Recommendations carry rationale strings.",
+      "capabilities": [
+        "transfer-scoring",
+        "captaincy-scoring",
+        "chip-signal-detection",
+        "rationale-generation"
+      ],
+      "invocation": {
+        "type": "local",
+        "module": "fplbot.agent.transfer_agent",
+        "function": "evaluate"
+      }
+    },
+    {
+      "id": "optimization",
+      "name": "Optimization Agent",
+      "type": "specialist",
+      "description": "Wraps the existing CBC MILP solver through an adapter (solver code untouched). Narrows the player pool to strategy shortlists and returns the provably optimal squad, transfers, hit cost and objective.",
+      "capabilities": [
+        "squad-optimization",
+        "transfer-planning",
+        "hit-economics",
+        "adapter-pattern"
+      ],
+      "invocation": {
+        "type": "local",
+        "module": "fplbot.agent.optimizer_adapter",
+        "function": "solve_week"
+      }
+    },
+    {
+      "id": "publisher",
+      "name": "Publisher Agent",
+      "type": "specialist",
+      "description": "Writes plan.json and plan.md, pushes the latest plan to the public Worker (/api/plan), and maintains the decision journal.",
+      "capabilities": [
+        "plan-publication",
+        "worker-publish",
+        "journal-writing"
+      ],
+      "invocation": {
+        "type": "http",
+        "endpoint": "https://fplbot-data-pipeline.fpl-bot.workers.dev/api/plan",
+        "method": "POST"
+      }
+    }
+  ],
+  "capabilities": {
+    "observe": "Refresh FPL API cache and validate schemas",
+    "orient": "Establish gameweek state (deadline, free transfers, chips remaining)",
+    "decide": "Transfers, captaincy and chip timing with rationales",
+    "act": "Write plan.json / plan.md; publish to public Worker",
+    "journal": "Structured decision journal for audit and idempotency"
+  },
+  "runtime": {
+    "type": "browser",
+    "description": "JavaScript client in the dashboard agent interface that loads this descriptor, reads the latest plan from the Worker API, and lets a user or another agent trigger and read a plan run.",
+    "entrypoint": "/agent",
+    "browserRuntime": true
+  },
+  "interfaces": [
+    {
+      "type": "web-page",
+      "url": "https://fplbot-dashboard.pages.dev/agent",
+      "description": "Agent interface: view the latest plan, trigger a run, and read run status via the Worker API."
+    },
+    {
+      "type": "http-api",
+      "url": "https://fplbot-data-pipeline.fpl-bot.workers.dev",
+      "description": "Worker API: GET /api/plan (latest plan), POST /api/plan (publish a plan), POST /api/run (trigger a run), GET /api/run/:id (run status)."
+    }
+  ],
+  "safety": {
+    "defaultMode": "dry-run",
+    "writeConfirmation": "explicit opt-in (--confirm)",
+    "authenticatedSession": "local-only, gitignored storage_state.json",
+    "rateLimit": ">=1s between remote calls, cache-first"
+  },
+  "repository": "https://github.com/kish-00/FPL.bot",
+  "license": "Apache-2.0"
+}
