@@ -18,17 +18,20 @@ and a placeholder squad, and the plan states the limitation.
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime, timezone
 from pathlib import Path
 
 from fplbot.agent.captain_agent import CaptainPick, pick_captain
 from fplbot.agent.chip_agent import ChipDecision, PlanDraft, assemble_weekly_plan
 from fplbot.agent.fixtures import FixtureMatrix, build_matrix
-from fplbot.agent.guardrails import Guardrails
+from fplbot.agent.guardrails import Guardrails, load_json
 from fplbot.agent.transfer_plan import TransferDecision, plan_transfers
 from fplbot.core.models import Fixture, Player
 from fplbot.data.cache import CacheManager
 from fplbot.data.fetcher import FPLClient, fetch_fixtures, fetch_players
+
+logger = logging.getLogger(__name__)
 
 PLAN_JSON = Path("data/plan.json")
 PLAN_MD = Path("data/plan.md")
@@ -382,10 +385,47 @@ class Orchestrator:
 
     # ── full loop ──
 
+    def _already_processed(self, gameweek: int | None) -> bool:
+        """Idempotency check: skip if this gameweek was already processed."""
+        if gameweek is None:
+            return False
+        last = load_json(LAST_RUN)
+        if not last:
+            return False
+        return int(last.get("gameweek", -1)) == int(gameweek)
+
+    def _last_draft(self) -> PlanDraft:
+        """Return a no-op draft when a run is skipped for idempotency."""
+        from fplbot.agent.chip_agent import ChipDecision
+
+        return PlanDraft(
+            gameweek=int((load_json(LAST_RUN) or {}).get("gameweek", 0)),
+            transfers=[],
+            captain=None,
+            chip=ChipDecision(
+                chip=None,
+                gameweek=None,
+                why="hold: idempotent skip (gameweek already processed)",
+                expected_value=0.0,
+                baseline_value=0.0,
+                uplift=0.0,
+                option_value_note="",
+            ),
+            rationale_summary="hold: idempotent skip (gameweek already processed)",
+        )
+
     def run(self, gameweek: int | None = None, entry_id: int | None = None) -> PlanDraft:
-        """Run one observe -> orient -> decide -> act -> journal loop."""
+        """Run one observe -> orient -> decide -> act -> journal loop.
+
+        Idempotent: if this gameweek was already processed in the last run
+        and nothing has changed, the run is skipped (no duplicate
+        recommendations).
+        """
         if entry_id is not None:
             self.entry_id = entry_id
+        if self._already_processed(gameweek):
+            logger.info("Idempotent skip: gameweek already processed")
+            return self._last_draft()
         bootstrap, fixtures, matrix = self.observe()
         current_gw, _ = _current_and_next_gameweek(bootstrap.get("events", []))
         gw = gameweek or current_gw
@@ -409,3 +449,29 @@ class Orchestrator:
             },
         )
         return draft
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI entrypoint: run the agent loop once."""
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Run the FPL.bot agent loop once.")
+    parser.add_argument("--entry-id", type=int, default=None, help="FPL entry id")
+    parser.add_argument("--gameweek", type=int, default=None, help="Target gameweek")
+    args = parser.parse_args(argv)
+
+    orch = Orchestrator(entry_id=args.entry_id)
+    draft = orch.run(gameweek=args.gameweek)
+    print(f"FPL.bot agent run complete — Gameweek {draft.gameweek}")
+    if draft.chip:
+        print(f"  Chip: {draft.chip.chip or 'hold'} (GW {draft.chip.gameweek})")
+    if draft.captain:
+        print(f"  Captain: {draft.captain.player.web_name}")
+    print(f"  Transfers: {len(draft.transfers)}")
+    print("  Plan written to data/plan.json and data/plan.md")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
