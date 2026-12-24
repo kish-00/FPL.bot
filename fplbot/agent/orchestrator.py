@@ -24,6 +24,7 @@ from pathlib import Path
 from fplbot.agent.captain_agent import CaptainPick, pick_captain
 from fplbot.agent.chip_agent import ChipDecision, PlanDraft, assemble_weekly_plan
 from fplbot.agent.fixtures import FixtureMatrix, build_matrix
+from fplbot.agent.guardrails import Guardrails
 from fplbot.agent.transfer_plan import TransferDecision, plan_transfers
 from fplbot.core.models import Fixture, Player
 from fplbot.data.cache import CacheManager
@@ -73,10 +74,12 @@ class Orchestrator:
         client: FPLClient | None = None,
         cache: CacheManager | None = None,
         entry_id: int | None = None,
+        guardrails: Guardrails | None = None,
     ) -> None:
         self.client = client or FPLClient()
         self.cache = cache or CacheManager(cache_dir="data/cache")
         self.entry_id = entry_id
+        self.guardrails = guardrails or Guardrails()  # dry-run default
 
     # ── observe ──
 
@@ -392,4 +395,17 @@ class Orchestrator:
         )
         draft = self.act(gw, chip_decision, transfer_decision, captain_picks, state)
         self.journal(gw, state, chip_decision, transfer_decision, captain_picks)
+
+        # Structured decision log via guardrails (audit trail).
+        self.guardrails.log_decision(
+            gw,
+            {
+                "chip": chip_decision.chip if chip_decision else None,
+                "chip_gameweek": chip_decision.gameweek if chip_decision else None,
+                "transfers": len(transfer_decision.transfers) if transfer_decision else 0,
+                "hit_cost": transfer_decision.hit_cost if transfer_decision else 0,
+                "captain": captain_picks[0].player.web_name if captain_picks else None,
+                "dry_run": self.guardrails.dry_run,
+            },
+        )
         return draft
