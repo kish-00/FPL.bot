@@ -82,6 +82,23 @@ export default {
       });
     }
 
+    // Agent plan API
+    if (path === "/api/plan") {
+      if (request.method === "GET") {
+        return handleGetPlan(env);
+      }
+      if (request.method === "POST") {
+        return handlePostPlan(request, env);
+      }
+    }
+    const runMatch = path.match(/^\/api\/run\/([^/]+)$/);
+    if (runMatch && request.method === "GET") {
+      return handleGetRun(env, runMatch[1]);
+    }
+    if (path === "/api/run" && request.method === "POST") {
+      return handlePostRun(request, env);
+    }
+
     return new Response(JSON.stringify({ error: "not found" }), {
       status: 404,
       headers: { "Content-Type": "application/json" },
@@ -193,6 +210,61 @@ async function handleXg(env: Env): Promise<Response> {
   return corsJson(data);
 }
 
+// ── Agent plan API ─────────────────────────────────────────────────────────
+
+async function handleGetPlan(env: Env): Promise<Response> {
+  const raw = await env.FPL_KV.get("agent_plan");
+  if (!raw) {
+    return corsJson({ error: "no plan published yet", plan: null }, 404);
+  }
+  try {
+    return corsJson(JSON.parse(raw));
+  } catch {
+    return corsJson({ error: "corrupt plan cache", plan: null }, 500);
+  }
+}
+
+async function handlePostPlan(request: Request, env: Env): Promise<Response> {
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return corsJson({ error: "invalid JSON body" }, 400);
+  }
+  await env.FPL_KV.put("agent_plan", JSON.stringify(body));
+  return corsJson({ ok: true, stored: true });
+}
+
+async function handlePostRun(request: Request, env: Env): Promise<Response> {
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const runId = `run-${Date.now()}`;
+  const record = {
+    id: runId,
+    status: "queued",
+    createdAt: Date.now(),
+    request: body,
+  };
+  await env.FPL_KV.put(`run:${runId}`, JSON.stringify(record));
+  return corsJson({ ok: true, runId, status: "queued" }, 202);
+}
+
+async function handleGetRun(env: Env, runId: string): Promise<Response> {
+  const raw = await env.FPL_KV.get(`run:${runId}`);
+  if (!raw) {
+    return corsJson({ error: "run not found" }, 404);
+  }
+  try {
+    return corsJson(JSON.parse(raw));
+  } catch {
+    return corsJson({ error: "corrupt run record" }, 500);
+  }
+}
+
 // ── Data refresh jobs ──────────────────────────────────────────────────────
 
 async function refreshFplData(env: Env): Promise<void> {
@@ -229,8 +301,9 @@ async function fetchUnderstatData(env: Env): Promise<void> {
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
-function corsJson(data: unknown): Response {
+function corsJson(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
+    status,
     headers: {
       "Content-Type": "application/json",
       "Access-Control-Allow-Origin": "*",

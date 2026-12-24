@@ -10,17 +10,22 @@ Provides commands for running the autonomous FPL agent:
 
 from __future__ import annotations
 
-from typing import Optional
-
+import requests
 import typer
 from rich.console import Console
-from rich.table import Table
 from rich.panel import Panel
+from rich.table import Table
 
 app = typer.Typer(
     name="fplbot",
     help="Fantasy Premier League Agentic Web Challenge Entry",
 )
+
+agent_app = typer.Typer(
+    name="agent",
+    help="Autonomous agent commands: plan, run, status",
+)
+app.add_typer(agent_app, name="agent")
 console = Console()
 
 
@@ -28,7 +33,7 @@ console = Console()
 def draft(
     budget: float = typer.Option(100.0, help="Squad budget in millions"),
     use_ml: bool = typer.Option(True, help="Use ML predictions instead of FPL ep_next"),
-    gameweek: Optional[int] = typer.Option(None, help="Target gameweek"),
+    gameweek: int | None = typer.Option(None, help="Target gameweek"),
 ) -> None:
     """Build optimal FPL draft squad using the agent."""
     from fplbot.agents.draft_agent import draft_agent
@@ -69,8 +74,8 @@ def transfers(
     max_transfers: int = typer.Option(2, help="Maximum transfers to recommend"),
 ) -> None:
     """Recommend optimal transfers for a gameweek."""
-    from fplbot.data.fetcher import fetch_players
     from fplbot.agents.transfer_agent import recommend_transfers
+    from fplbot.data.fetcher import fetch_players
 
     console.print(f"[bold green]Analyzing transfers for Gameweek {gameweek}...[/bold green]")
 
@@ -126,8 +131,8 @@ def captain(
     gameweek: int = typer.Argument(help="Target gameweek number"),
 ) -> None:
     """Recommend captain/vice-captain for a gameweek."""
-    from fplbot.data.fetcher import fetch_players
     from fplbot.agents.captain_agent import recommend_captain
+    from fplbot.data.fetcher import fetch_players
 
     console.print(f"[bold green]Analyzing captain options for Gameweek {gameweek}...[/bold green]")
 
@@ -199,6 +204,91 @@ def full(
         console.print(f"  Expected: {captain_result['captain']['expected_points']} pts")
 
     console.print("\n[bold green]Agent workflow complete![/bold green]")
+
+
+WORKER_URL = "https://fplbot-data-pipeline.fpl-bot.workers.dev"
+
+
+@agent_app.command()
+def plan(
+    entry_id: int | None = typer.Option(None, help="FPL entry id"),
+    gameweek: int | None = typer.Option(None, help="Target gameweek"),
+    confirm: bool = typer.Option(False, "--confirm", help="Enable write/publish"),
+) -> None:
+    """Run the agent loop and publish the plan to the public Worker."""
+    from fplbot.agent.guardrails import Guardrails
+    from fplbot.agent.orchestrator import Orchestrator
+
+    guardrails = Guardrails(dry_run=not confirm, confirm=confirm)
+    if not guardrails.write_enabled:
+        console.print(
+            "[yellow]Dry-run mode: plan computed but not published. "
+            "Use --confirm to publish.[/yellow]"
+        )
+
+    orch = Orchestrator(entry_id=entry_id, guardrails=guardrails)
+    draft = orch.run(gameweek=gameweek)
+
+    console.print(f"\n[bold]Agent plan — Gameweek {draft.gameweek}[/bold]")
+    console.print(f"Chip: {draft.chip.chip or 'hold'} (GW {draft.chip.gameweek})")
+    console.print(f"Captain: {draft.captain.player.web_name if draft.captain else 'none'}")
+    console.print(f"Transfers: {len(draft.transfers)}")
+
+    if confirm:
+        try:
+            resp = requests.post(
+                f"{WORKER_URL}/api/plan",
+                json={
+                    "gameweek": draft.gameweek,
+                    "chip": draft.chip.chip if draft.chip else None,
+                    "captain": draft.captain.player.web_name if draft.captain else None,
+                    "transfers": draft.transfers,
+                    "rationale_summary": draft.rationale_summary,
+                },
+                timeout=30,
+            )
+            resp.raise_for_status()
+            console.print("[green]Plan published to public Worker (/api/plan).[/green]")
+        except Exception as exc:
+            console.print(f"[red]Publish failed: {exc}[/red]")
+
+
+@agent_app.command()
+def run(
+    entry_id: int | None = typer.Option(None, help="FPL entry id"),
+) -> None:
+    """Trigger a plan run through the public Worker API."""
+    try:
+        resp = requests.post(
+            f"{WORKER_URL}/api/run",
+            json={"source": "cli", "entryId": entry_id},
+            timeout=30,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        console.print(f"[green]Run queued:[/green] {data.get('runId')} ({data.get('status')})")
+    except Exception as exc:
+        console.print(f"[red]Run request failed: {exc}[/red]")
+
+
+@agent_app.command()
+def status() -> None:
+    """Read the latest published plan and Worker health."""
+    try:
+        health = requests.get(f"{WORKER_URL}/api/health", timeout=15).json()
+        console.print(f"Worker health: {health.get('status')} ({health.get('ts')})")
+    except Exception:
+        console.print("[yellow]Worker health check failed[/yellow]")
+
+    try:
+        plan = requests.get(f"{WORKER_URL}/api/plan", timeout=15).json()
+        console.print("\n[bold]Latest published plan:[/bold]")
+        console.print(
+            f"  Gameweek: {plan.get('gameweek')} | Chip: {plan.get('chip') or 'none'}"
+        )
+        console.print(f"  Rationale: {plan.get('rationale_summary', 'n/a')}")
+    except Exception:
+        console.print("[yellow]No published plan available[/yellow]")
 
 
 if __name__ == "__main__":
