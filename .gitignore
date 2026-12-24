@@ -41,6 +41,7 @@ Thumbs.db
 
 # Data / Cache
 .cache/
+data/cache/
 .data/
 *.json.cache
 models/*.pkl
