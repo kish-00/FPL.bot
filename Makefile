@@ -1,0 +1,47 @@
+.PHONY: help install test check lint deploy agent-squad agent-transfers agent-chips agent-captain agent-full
+
+PYTHON ?= python3
+PIP ?= pip3
+
+help: ## Show this help message
+	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
+
+install: ## Install Python dependencies
+	$(PIP) install -e .
+	playwright install
+
+test: ## Run test suite
+	$(PYTHON) -m pytest tests/ -v
+
+check: ## Lint and type-check
+	ruff check .
+	ruff format --check .
+
+lint: check ## Alias for check
+
+agent-squad: ## Run squad optimization agent
+	$(PYTHON) -m fplbot.cli agent draft
+
+agent-transfers: ## Run transfer recommendations agent
+	$(PYTHON) -m fplbot.cli agent transfers
+
+agent-chips: ## Run chip timing agent
+	$(PYTHON) -m fplbot.cli agent chips
+
+agent-captain: ## Run captain selection agent
+	$(PYTHON) -m fplbot.cli agent captain
+
+agent-full: ## Run full end-to-end agent workflow
+	$(PYTHON) -m fplbot.cli agent full
+
+deploy: ## Deploy Cloudflare Worker
+	npx wrangler deploy
+
+clean: ## Clean cache and build artifacts
+	rm -rf .cache/ __pycache__/ *.egg-info build/ dist/
+
+submission-package: ## Create submission package
+	@echo "Creating submission package..."
+	@mkdir -p submission
+	@zip -r submission/fpl-bot-agent.zip fplbot/ docs/ wrangler.jsonc README_competition.md pyproject.toml Makefile
+	@echo "Package created at submission/fpl-bot-agent.zip"

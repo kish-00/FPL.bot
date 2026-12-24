@@ -1,0 +1,181 @@
+"""Tests for the multi-gameweek optimizer."""
+
+from __future__ import annotations
+
+from fplbot.core.models import Player
+from fplbot.optimize.multi_gw import (
+    ALL_CHIPS,
+    CHIP_BENCH_BOOST,
+    CHIP_TRIPLE_CAPTAIN,
+    solve_multi_gameweek,
+)
+
+
+def _make_players(n_per_pos: int = 6) -> list[Player]:
+    """Generate a synthetic player pool large enough for a valid 15-man squad."""
+    players: list[Player] = []
+    pid = 1
+    for pos, etype in [("GK", 1), ("DEF", 2), ("MID", 3), ("FWD", 4)]:
+        for i in range(n_per_pos):
+            players.append(
+                Player(
+                    id=pid,
+                    web_name=f"{pos}{i}",
+                    first_name=pos,
+                    last_name=str(i),
+                    team_name=f"Team{i % 10}",
+                    position=pos,  # type: ignore[arg-type]
+                    price=4.5 + (i * 0.5),
+                    now_cost=int((4.5 + i * 0.5) * 10),
+                    element_type=etype,
+                    team_id=i % 10,
+                    ep_next=2.0 + (i * 0.3),
+                    form=3.0,
+                    selected_by_percent=10.0,
+                )
+            )
+            pid += 1
+    return players
+
+
+def _make_valid_squad(players: list[Player]) -> list[Player]:
+    """Create a valid 15-man squad from the player pool."""
+    squad = []
+    for _pos, etype, count in [("GK", 1, 2), ("DEF", 2, 5), ("MID", 3, 5), ("FWD", 4, 3)]:
+        pos_players = [p for p in players if p.element_type == etype][:count]
+        squad.extend(pos_players)
+    return squad
+
+
+def test_solve_multi_gameweek_returns_valid_plans() -> None:
+    players = _make_players()
+    result = solve_multi_gameweek(
+        horizon=3,
+        budget=100.0,
+        players=players,
+        available_chips=[],
+        solver_time_limit=30,
+        max_pool=50,
+    )
+
+    assert len(result.horizon) == 3
+    assert result.total_expected_points > 0
+    assert result.solve_time_seconds > 0
+
+    for plan in result.horizon:
+        assert len(plan.squad) == 15
+        assert len(plan.starting_11) == 11
+        assert len(plan.bench) == 4
+        assert plan.captain is not None
+        assert plan.vice_captain is not None
+        assert plan.chip is None  # no chips available
+
+
+def test_solve_multi_gameweek_respects_budget() -> None:
+    players = _make_players()
+    result = solve_multi_gameweek(
+        horizon=3,
+        budget=100.0,
+        players=players,
+        available_chips=[],
+        solver_time_limit=30,
+        max_pool=50,
+    )
+
+    for plan in result.horizon:
+        assert plan.total_cost <= 100.0
+
+
+def test_solve_multi_gameweek_chips_applied() -> None:
+    players = _make_players()
+    result = solve_multi_gameweek(
+        horizon=3,
+        budget=100.0,
+        players=players,
+        available_chips=[CHIP_BENCH_BOOST, CHIP_TRIPLE_CAPTAIN],
+        solver_time_limit=30,
+        max_pool=50,
+    )
+
+    # At least one chip should be used if it adds value
+    chips_used = {p.chip for p in result.horizon if p.chip is not None}
+    assert chips_used.issubset({CHIP_BENCH_BOOST, CHIP_TRIPLE_CAPTAIN})
+
+
+def test_solve_multi_gameweek_position_counts() -> None:
+    players = _make_players()
+    result = solve_multi_gameweek(
+        horizon=3,
+        budget=100.0,
+        players=players,
+        available_chips=[],
+        solver_time_limit=30,
+        max_pool=50,
+    )
+
+    from collections import Counter
+
+    for plan in result.horizon:
+        squad_counts = Counter(p.position for p in plan.squad)  # type: ignore[arg-type]
+        assert squad_counts["GK"] == 2
+        assert squad_counts["DEF"] == 5
+        assert squad_counts["MID"] == 5
+        assert squad_counts["FWD"] == 3
+
+
+def test_solve_multi_gameweek_all_chips() -> None:
+    """Test that all chip types are accepted without error."""
+    players = _make_players()
+    result = solve_multi_gameweek(
+        horizon=3,
+        budget=100.0,
+        players=players,
+        available_chips=ALL_CHIPS,
+        solver_time_limit=30,
+        max_pool=50,
+    )
+
+    # Chips used should be a subset of available chips
+    for chip in result.chips_used:
+        assert chip in ALL_CHIPS
+
+
+def test_solve_multi_gameweek_with_current_squad() -> None:
+    """Test with a valid current squad."""
+    players = _make_players()
+    current_squad = _make_valid_squad(players)
+
+    result = solve_multi_gameweek(
+        horizon=3,
+        budget=100.0,
+        current_squad=current_squad,
+        players=players,
+        available_chips=[],
+        solver_time_limit=30,
+        max_pool=50,
+    )
+
+    assert len(result.horizon) == 3
+    assert result.total_expected_points > 0
+
+
+def test_solve_multi_gameweek_infeasible_current_squad_fallback() -> None:
+    """Test that an invalid current squad falls back to fresh start."""
+    players = _make_players()
+    # Create an invalid squad (3 GKs, 0 FWDs) - should trigger fallback
+    invalid_squad = [p for p in players if p.position == "GK"][:3]
+    invalid_squad.extend([p for p in players if p.position == "DEF"][:12])
+
+    result = solve_multi_gameweek(
+        horizon=3,
+        budget=100.0,
+        current_squad=invalid_squad,
+        players=players,
+        available_chips=[],
+        solver_time_limit=30,
+        max_pool=50,
+    )
+
+    # Should still produce valid plans via fallback
+    assert len(result.horizon) == 3
+    assert result.total_expected_points > 0

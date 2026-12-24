@@ -1,0 +1,55 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+parts/
+var/
+sdist/
+develop-eggs/
+.installed.cfg
+*.egg
+*.egg-info
+.venv/
+venv/
+.env
+*.pyc
+
+# Node / Dashboard
+node_modules/
+dashboard/dist/
+dashboard/.vite/
+dashboard/.env
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Data / Cache
+.cache/
+.data/
+*.json.cache
+models/*.pkl
+models/*.onnx
+
+# Submission
+submission/*.zip
+submission/*.tar.gz
+
+# Playwright
+playwright-report/
+test-results/
