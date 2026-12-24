@@ -62,13 +62,17 @@ export function AgentPage() {
       const resp = await fetch(`${WORKER_URL}/api/run`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ source: 'agent-interface', triggeredBy: 'user' }),
+        body: JSON.stringify({ source: 'agent-interface' }),
       });
       const data = await resp.json();
-      if (data.runId) {
+      if (data.ok) {
         setRun({ id: data.runId, status: 'queued' });
         setPolling(true);
-        fetchRunStatus(data.runId);
+        // Honest: the run is queued for the daily scheduler; no fake polling.
+        // Show a single status check then stop.
+        fetch(`${WORKER_URL}/api/run/${data.runId}`)
+          .then((r) => r.json())
+          .then((data) => setRun(data));
       } else {
         setError(data.error || 'Run request failed');
       }
@@ -151,15 +155,15 @@ export function AgentPage() {
             className="btn-primary px-4 py-2 rounded"
           >
             {loading
-              ? 'Submitting run…'
+              ? 'Submitting request…'
               : polling
-              ? 'Awaiting run…'
-              : 'Trigger agent run'}
+              ? 'Request queued — scheduler processes ahead of deadline'
+              : 'Request a plan run'}
           </button>
         </div>
         {polling && run && (
           <div className="mb-4 p-3 rounded-lg bg-blue-50 text-blue-800 text-sm">
-            Run <code>{run.id}</code> — status: <b>{run.status}</b> (polling…)
+            Run <code>{run.id}</code> — status: <b>{run.status}</b> (queued for daily scheduler)
           </div>
         )}
         {plan ? (
