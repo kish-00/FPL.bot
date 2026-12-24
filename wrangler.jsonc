@@ -6,13 +6,6 @@
   "observability": {
     "enabled": true
   },
-  "kv_namespaces": [
-    {
-      "binding": "FPL_KV",
-      "id": "926db7e48c4248fba965a3dd8f1a0238",
-      "preview_id": "926db7e48c4248fba965a3dd8f1a0238"
-    }
-  ],
   "triggers": {
     "crons": [
       "0 */6 * * *",
