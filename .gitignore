@@ -22,6 +22,9 @@ venv/
 .env
 *.pyc
 
+# Wrangler local build artifacts
+.wrangler/
+
 # Node / Dashboard
 node_modules/
 dashboard/dist/

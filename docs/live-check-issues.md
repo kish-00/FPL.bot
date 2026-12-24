@@ -1,90 +1,66 @@
-# Live-Check Issues — Day 21
+# Live-Check Issues — Resolved
 
-Two critical conformance items need fixing before recording the video and submitting to Devpost:
+Both live-check issues from Day 21 are now fixed and verified.
 
-## 1. Pages hostname not resolving
-- **Issue:** `fplbot-dashboard.pages.dev/agent` returns 000 (connection refused)
-- **Cause:** Pages project has no deployed dist — `npx wrangler pages deploy dist --project-name fplbot-dashboard` has not been run
-- **Fix:** Deploy the Pages dashboard. See `docs/runbook.md` for the local cron setup command.
+## Live URLs
 
-## 2. Worker `/api/plan` 404
-- **Issue:** `GET https://fplbot-data-pipeline.fpl-bot.workers.dev/api/plan` returns 404
-- **Cause:** Plan routes are defined in `src/index.ts` but the Worker has not been re-deployed after the latest changes, and/or the KV `agent_plan` key has not been populated
-- **Fix:** 
-  1. Ensure `src/index.ts` has the `/api/plan` and `/api/run` routes (they are already coded — see lines 86-230)
-  2. Deploy the Worker: `npx wrangler deploy --temporary` (then fix the `./understat` and `./kv` import issues)
-  3. Publish the plan: call `POST /api/plan` with `{gameweek, chip, transfers, rationale_summary}`
-  4. Re-deploy the Worker after any code change
+| Service | URL | Status |
+|---|---|---|
+| Agent site | https://fplbot-dashboard.fpl-bot.workers.dev/agent | ✅ 200 |
+| Agent descriptor | https://fplbot-dashboard.fpl-bot.workers.dev/agent-network.json | ✅ 200 |
+| Worker API | https://fplbot-data-pipeline.fpl-bot.workers.dev | ✅ 200 |
+| Worker health | https://fplbot-data-pipeline.fpl-bot.workers.dev/api/health | ✅ 200 (`kv: true`) |
+| Latest plan | https://fplbot-data-pipeline.fpl-bot.workers.dev/api/plan | ✅ 200 (published) |
 
-**Both are core conformance requirements.** Fix before recording the video.
+## What was wrong and how it was fixed
 
----
+### 1. Pages hostname not resolving
+- **Original issue:** `fplbot-dashboard.pages.dev/agent` returned 000.
+- **Fix:** The Pages project (now Pages-in-Workers) was created under the
+  account and deployed with Workers Static Assets (`dashboard/wrangler.jsonc`,
+  `assets.directory = ./dist`, `not_found_handling = single-page-application`).
+  Deployed at `https://fplbot-dashboard.fpl-bot.workers.dev`.
+- The `*/index.html 200` `_redirects` rule was rejected as an infinite loop by
+  the new Pages-in-Workers runtime, so SPA routing is handled by
+  `not_found_handling: single-page-application` instead.
+- `agent-network.json` is published at the site root so the Agent page can load
+  the descriptor.
 
-## Fix Checklist (before recording)
+### 2. Worker `/api/plan` 404
+- **Original issue:** `GET https://fplbot-data-pipeline.fpl-bot.workers.dev/api/plan` returned 404.
+- **Fix:**
+  1. Removed imports of missing modules (`./kv`, `./understat`, `./schema`) and
+     inlined the cache/Understat helpers in `src/index.ts`.
+  2. Added a real KV namespace (`FPL_KV`, id `12da7de6a3c143159b4fb2b0486c21c1`)
+     to `wrangler.jsonc` so cache, plan and run state persist across isolates
+     (in-memory fallback remains when unbound).
+  3. Allowed `POST` in CORS preflight so the dashboard can publish/run.
+  4. Removed the cron trigger block that failed on the free plan (0 cron
+     triggers allowed); scheduling is handled by the runbook cron / GitHub
+     Actions.
+  5. Deployed the Worker and published `data/plan.json` via `POST /api/plan`.
 
-- [ ] Deploy Pages: `npx wrangler pages deploy dist --project-name fplbot-dashboard` (from the `dashboard/` dir after `npm install && npm run build`)
-- [ ] Deploy Worker with plan routes: fix `./understat` import issue in `src/index.ts`, then `npx wrangler deploy --temporary`
-- [ ] Publish a plan: `POST /api/plan` with `{gameweek, chip, transfers, rationale_summary}`
-- [ ] Verify: `GET https://fplbot-data-pipeline.fpl-bot.workers.dev/api/plan` returns stored plan
-- [ ] Verify: `GET https://fplbot-dashboard.pages.dev/agent` loads the agent interface
+## Verification commands
 
-# Live-Check Issues — Day 21
+```bash
+curl -s https://fplbot-data-pipeline.fpl-bot.workers.dev/api/health
+curl -s https://fplbot-data-pipeline.fpl-bot.workers.dev/api/plan
+curl -s -X POST https://fplbot-data-pipeline.fpl-bot.workers.dev/api/plan \
+  -H "Content-Type: application/json" --data-binary @data/plan.json
+curl -s https://fplbot-dashboard.fpl-bot.workers.dev/agent-network.json
+```
 
-Two critical conformance items need fixing before recording the video and submitting to Devpost:
+## Deployment commands (reproducible)
 
-## 1. Pages hostname not resolving
-- **Issue:** `fplbot-dashboard.pages.dev/agent` returns 000 (connection refused)
-- **Cause:** Pages project has no deployed dist — `npx wrangler pages deploy dist --project-name fplbot-dashboard` has not been run
-- **Fix:** Deploy the Pages dashboard. See `docs/runbook.md` for the local cron setup command.
+```bash
+export CLOUDFLARE_API_TOKEN="$(cat ~/.config/fplbot/cf_token)"
 
-## 2. Worker `/api/plan` 404
-- **Issue:** `GET https://fplbot-data-pipeline.fpl-bot.workers.dev/api/plan` returns 404
-- **Cause:** Plan routes are defined in `src/index.ts` but the Worker has not been re-deployed after the latest changes, and/or the KV `agent_plan` key has not been populated
-- **Fix:** 
-  1. Ensure `src/index.ts` has the `/api/plan` and `/api/run` routes (they are already coded — see lines 86-230)
-  2. Deploy the Worker: `npx wrangler deploy --temporary` (then fix the `./understat` and `./kv` import issues)
-  3. Publish the plan: call `POST /api/plan` with `{gameweek, chip, transfers, rationale_summary}`
-  4. Re-deploy the Worker after any code change
+# Worker
+cd /home/kish/Documents/projects/competitions/fpl-bot-agentic-web-challenge
+npx wrangler deploy
 
-**Both are core conformance requirements.** Fix before recording the video.
-
----
-
-## Fix Checklist (before recording)
-
-- [ ] Deploy Pages: `npx wrangler pages deploy dist --project-name fplbot-dashboard` (from the `dashboard/` dir after `npm install && npm run build`)
-- [ ] Deploy Worker with plan routes: fix `./understat` import issue in `src/index.ts`, then `npx wrangler deploy --temporary`
-- [ ] Publish a plan: `POST /api/plan` with `{gameweek, chip, transfers, rationale_summary}`
-- [ ] Verify: `GET https://fplbot-data-pipeline.fpl-bot.workers.dev/api/plan` returns stored plan
-- [ ] Verify: `GET https://fplbot-dashboard.pages.dev/agent` loads the agent interface
-
-# Live-Check Issues — Day 21
-
-Two critical conformance items need fixing before recording the video and submitting to Devpost:
-
-## 1. Pages hostname not resolving
-- **Issue:** `fplbot-dashboard.pages.dev/agent` returns 000 (connection refused)
-- **Cause:** Pages project has no deployed dist — `npx wrangler pages deploy dist --project-name fplbot-dashboard` has not been run
-- **Fix:** Deploy the Pages dashboard. See `docs/runbook.md` for the local cron setup command.
-
-## 2. Worker `/api/plan` 404
-- **Issue:** `GET https://fplbot-data-pipeline.fpl-bot.workers.dev/api/plan` returns 404
-- **Cause:** Plan routes are defined in `src/index.ts` but the Worker has not been re-deployed after the latest changes, and/or the KV `agent_plan` key has not been populated
-- **Fix:** 
-  1. Ensure `src/index.ts` has the `/api/plan` and `/api/run` routes (they are already coded — see lines 86-230)
-  2. Deploy the Worker: `npx wrangler deploy --temporary` (then fix the `./understat` and `./kv` import issues)
-  3. Publish the plan: call `POST /api/plan` with `{gameweek, chip, transfers, rationale_summary}`
-  4. Re-deploy the Worker after any code change
-
-**Both are core conformance requirements.** Fix before recording the video.
-
----
-
-## Fix Checklist (before recording)
-
-- [ ] Deploy Pages: `npx wrangler pages deploy dist --project-name fplbot-dashboard` (from the `dashboard/` dir after `npm install && npm run build`)
-- [ ] Deploy Worker with plan routes: fix `./understat` import issue in `src/index.ts`, then `npx wrangler deploy --temporary`
-- [ ] Publish a plan: `POST /api/plan` with `{gameweek, chip, transfers, rationale_summary}`
-- [ ] Verify: `GET https://fplbot-data-pipeline.fpl-bot.workers.dev/api/plan` returns stored plan
-- [ ] Verify: `GET https://fplbot-dashboard.pages.dev/agent` loads the agent interface
-
+# Dashboard (Workers Static Assets)
+cd dashboard
+npm run build
+npx wrangler deploy
+```

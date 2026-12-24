@@ -3,7 +3,7 @@
 **Project title:** FPL.bot — Autonomous Fantasy Premier League Agent  
 **Challenge:** Open Agentic Web Challenge (Cognizant · Devpost)  
 **Repository:** https://github.com/kish-00/FPL.bot  
-**Live site:** https://fplbot-dashboard.pages.dev/agent  
+**Live site:** https://fplbot-dashboard.fpl-bot.workers.dev/agent  
 **Video:** [public YouTube link — see Day 20]  
 **License:** Apache-2.0
 

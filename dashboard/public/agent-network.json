@@ -8,7 +8,7 @@
   "network": {
     "id": "fplbot-agent-network",
     "entrypoint": "/agent",
-    "homepage": "https://fplbot-dashboard.pages.dev/agent"
+    "homepage": "https://fplbot-dashboard.fpl-bot.workers.dev/agent"
   },
   "agents": [
     {
@@ -118,7 +118,7 @@
   "interfaces": [
     {
       "type": "web-page",
-      "url": "https://fplbot-dashboard.pages.dev/agent",
+      "url": "https://fplbot-dashboard.fpl-bot.workers.dev/agent",
       "description": "Agent interface: view the latest plan, trigger a run, and read run status via the Worker API."
     },
     {
