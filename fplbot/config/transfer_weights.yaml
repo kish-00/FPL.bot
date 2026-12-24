@@ -1,0 +1,34 @@
+# FPL.bot — Transfer scoring weights (Day 9 design).
+#
+# Held in YAML so every weight is visible, auditable, and tunable without
+# touching code. Weights are normalized to sum to 1.0 within each score.
+
+sell:
+  # A player is a sell candidate when these negatives stack:
+  form: 0.40        # poor recent form (1 - normalized form)
+  fixtures: 0.25    # hard upcoming run (avg FDR over next 2-3 GWs)
+  availability: 0.20  # injury risk (chance_of_playing + news flags)
+  minutes: 0.15     # minutes security threat (sub patterns, rotation)
+
+buy:
+  # A player is a buy candidate when these positives stack:
+  form: 0.35        # recent form (normalized within candidate pool)
+  fixtures: 0.25    # easy upcoming run (inverted avg FDR)
+  minutes: 0.20     # minutes security (starts + finishes matches)
+  value: 0.15       # form or xP per million (price efficiency)
+  ml_blend: 0.05    # optional blend of scikit-learn expected points
+
+# Hit economics (Day 11): a -4 point hit is only recommended when the
+# expected gain over the next 2 gameweeks clears this threshold.
+hit:
+  gain_threshold: 3.0   # expected EP gain over next 2 GWs to justify a hit
+  lookahead_gws: 2      # gameweeks over which gain is measured
+
+# Rationale template variables (filled from cached API data):
+# {out_player}, {out_form}, {out_fdr}, {out_news}, {in_player}, {in_form},
+# {in_fdr}, {cost_delta}, {hit_cost}
+
+rationale_template: >
+  OUT - {out_player}, form {out_form:.1f} ppg, upcoming FDR {out_fdr:.1f}/5,
+  {out_news}; IN - {in_player}, form {in_form:.1f} ppg, upcoming FDR {in_fdr:.1f}/5;
+  cost £{cost_delta:+.1f}m{frag_hit}.
