@@ -4,6 +4,40 @@ export interface Env {
   FPL_KV?: KVNamespace;
 }
 
+// ── normalize FPL bootstrap elements: add position/team_name, coerce numerics ──
+function normalizeElements(bootstrap: Record<string, unknown>): unknown[] {
+  const elementTypesMap: Record<string, string> = {
+    "1": "GK", "2": "DEF", "3": "MID", "4": "FWD",
+  };
+  const teamsMap: Record<string, string> = {
+    "1": "Arsenal", "2": "Aston Villa", "3": "Bournemouth",
+    "4": "Brighton", "5": "Chelsea", "6": "Crystal Palace",
+    "7": "Everton", "8": "Fulham", "9": "Ipswich Town",
+    "10": "Leeds United", "11": "Leicester City", "12": "Liverpool",
+    "13": "Manchester City", "14": "Manchester United", "15": "Newcastle United",
+    "16": "Norwich City", "17": "Southampton", "18": "Tottenham Hotspur",
+    "19": "Watford", "20": "West Ham United",
+  };
+
+  return (bootstrap.elements || []).map((el: unknown) => {
+    if (typeof el !== "object" || el === null) return el;
+    const e = el as Record<string, unknown>;
+    const etId = String(e.element_type || "1");
+    const teamId = String(e.team || "1");
+    const nowCost = e.now_cost != null ? Number(e.now_cost) : 0;
+    return {
+      ...e,
+      position: elementTypesMap[etId] || "FWD",
+      team_name: teamsMap[teamId] || "Unknown",
+      ep_next: Number(e.ep_next) || 0,
+      form: Number(e.form) || 0,
+      selected_by_percent: Number(e.selected_by_percent) || 0,
+      points_per_game: Number(e.points_per_game) || 0,
+      price: nowCost / 10,
+    };
+  }) as unknown[];
+}
+
 const FPL_API_BASE = "https://fantasy.premierleague.com/api";
 const CACHE_TTL = 3600; // 1 hour
 const DEFAULT_PLAN_KEY = "agent_plan";
@@ -189,17 +223,17 @@ async function handleBootstrap(env: Env): Promise<Response> {
     `${FPL_API_BASE}/bootstrap-static/`,
     CACHE_TTL
   );
-  return corsJson(data);
+  return corsJson(normalizeElements(data));
 }
 
 async function handlePlayers(env: Env): Promise<Response> {
-  const bootstrap = await fetchWithCache<{ elements: unknown[] }>(
+  const bootstrap = await fetchWithCache<Record<string, unknown>>(
     env,
     "bootstrap",
     `${FPL_API_BASE}/bootstrap-static/`,
     CACHE_TTL
   );
-  return corsJson(bootstrap.elements);
+  return corsJson(normalizeElements(bootstrap));
 }
 
 async function handleFixtures(env: Env): Promise<Response> {
@@ -213,23 +247,40 @@ async function handleFixtures(env: Env): Promise<Response> {
 }
 
 async function handleGameweeks(env: Env): Promise<Response> {
-  const bootstrap = await fetchWithCache<{ events: unknown[] }>(
+  const bootstrap = await fetchWithCache<Record<string, unknown>>(
     env,
     "bootstrap",
     `${FPL_API_BASE}/bootstrap-static/`,
     CACHE_TTL
   );
-  return corsJson(bootstrap.events);
+  const rawEvents = bootstrap.events || [];
+  // Mark finished status and filter out previous GWs (only keep not-finished)
+  const events = rawEvents.map((gw: unknown) => {
+    if (typeof gw !== "object" || gw === null) return gw;
+    const g = gw as Record<string, unknown>;
+    return {
+      ...g,
+      finished: g.finished !== undefined ? Boolean(g.finished) : false,
+      is_previous: g.is_previous !== undefined ? Boolean(g.is_previous) : false,
+    };
+  }).filter((gw: unknown) => {
+    if (typeof gw !== "object" || gw === null) return true;
+    const g = gw as Record<string, unknown>;
+    return !g.finished || !g.is_previous;
+  }) as unknown[];
+  return corsJson(events);
 }
 
 async function handlePriceChanges(env: Env): Promise<Response> {
-  const current = await fetchWithCache<{ elements: unknown[] }>(
+  // Use normalizeElements so position/team_name/price are available
+  const current = await fetchWithCache<Record<string, unknown>>(
     env,
     "bootstrap",
     `${FPL_API_BASE}/bootstrap-static/`,
     CACHE_TTL
   );
-  const currentElements: unknown[] = current.elements;
+  const normalized = normalizeElements(current as unknown as Record<string, unknown>);
+  const currentElements: unknown[] = normalized;
 
   const prevRaw = await getCached(env, "price_snapshot");
   const changes: Array<{
@@ -256,9 +307,9 @@ async function handlePriceChanges(env: Env): Promise<Response> {
             changes.push({
               id: el.id,
               web_name: el.web_name,
-              old_cost: prevEl.now_cost / 10,
-              new_cost: el.now_cost / 10,
-              change: (el.now_cost - prevEl.now_cost) / 10,
+              old_cost: (prevEl.now_cost || 0) / 10,
+              new_cost: (el.now_cost || 0) / 10,
+              change: ((el.now_cost || 0) - (prevEl.now_cost || 0)) / 10,
             });
           }
         }
@@ -272,6 +323,9 @@ async function handlePriceChanges(env: Env): Promise<Response> {
     id: e.id,
     now_cost: e.now_cost,
     web_name: e.web_name,
+    position: e.position,
+    team_name: e.team_name,
+    price: e.price,
   }));
   await setCached(env, "price_snapshot", JSON.stringify(snapshot), CACHE_TTL);
 

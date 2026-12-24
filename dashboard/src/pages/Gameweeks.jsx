@@ -20,7 +20,8 @@ export function GameweeksPage() {
       });
   }, []);
 
-  const upcoming = gameweeks.filter((gw) => !gw.is_previous).slice(0, 8);
+  const upcoming = gameweeks
+    .filter((gw) => !gw.finished).slice(0, 8);
 
   return (
     <div className="space-y-6">

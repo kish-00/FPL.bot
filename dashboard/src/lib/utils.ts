@@ -3,11 +3,13 @@
  */
 
 export const formatPrice = (tenths: number): string => {
-  return `£${(tenths / 10).toFixed(1)}m`;
+  const n = Number(tenths);
+  return n === n ? `£${n.toFixed(1)}m` : `£0.0m`;
 };
 
 export const formatPoints = (val: number): string => {
-  return val.toFixed(1);
+  const n = Number(val);
+  return n === n ? n.toFixed(1) : "0.0";
 };
 
 export const positionColor = (position: string): string => {

@@ -27,13 +27,19 @@ export function PlayersPage() {
   const filtered = players
     .filter((p) => {
       const posMatch =
-        filter === 'ALL' || p.element_type === { GK: 1, DEF: 2, MID: 3, FWD: 4 }[filter];
+        filter === 'ALL' ||
+        (p.position || positionShort(p.position)) ===
+          { GK: 'GK', DEF: 'DEF', MID: 'MID', FWD: 'FWD' }[filter];
       const searchMatch =
         p.web_name?.toLowerCase().includes(search.toLowerCase()) ||
         p.team_name?.toLowerCase().includes(search.toLowerCase());
       return posMatch && searchMatch;
     })
-    .sort((a, b) => (b[sortBy] || 0) - (a[sortBy] || 0));
+    .sort((a, b) => {
+      const aVal = a[sortBy] != null ? a[sortBy] : 0;
+      const bVal = b[sortBy] != null ? b[sortBy] : 0;
+      return bVal - aVal;
+    });
 
   return (
     <div className="space-y-6">

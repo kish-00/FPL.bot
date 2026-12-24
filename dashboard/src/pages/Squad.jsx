@@ -79,9 +79,9 @@ export function SquadPage() {
       const toPlayer = (p) => ({
         id: p.id,
         web_name: p.web_name,
-        position: { 1: 'GK', 2: 'DEF', 3: 'MID', 4: 'FWD' }[p.element_type],
+        position: p.position || positionShort(p.element_type),
         team_name: p.team_name || '',
-        price: p.now_cost / 10,
+        price: p.price || (p.now_cost / 10),
         ep_next: p.ep_next || 0,
       });
 
