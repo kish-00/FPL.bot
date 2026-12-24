@@ -53,3 +53,10 @@ submission/*.tar.gz
 # Playwright
 playwright-report/
 test-results/
+storage_state.json
+storage*.json
+*.storage.json
+
+# Dev-generated screenshots / evidence (committed selectively for submission)
+scripts/*.png
+screenshots/
