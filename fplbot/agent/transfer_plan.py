@@ -104,7 +104,19 @@ def plan_transfers(
         gameweek=gameweek,
     )
 
-    plan = solve_week(view, candidates)
+    try:
+        plan = solve_week(view, candidates)
+    except Exception:
+        # Solver could not form a valid squad (e.g. invalid placeholder
+        # formation); fall back to HOLD rather than crashing the agent.
+        return TransferDecision(
+            action="HOLD",
+            transfers=[],
+            plan=None,
+            hit_cost=0,
+            expected_gain_2gw=0.0,
+            reason="hold: solver could not form a valid squad",
+        )
 
     transfers_out_ids = {p.id for p in squad} - {p.id for p in plan.squad_15}
     forced_out = [p for p in squad if p.id in transfers_out_ids and _is_forced(p)]
