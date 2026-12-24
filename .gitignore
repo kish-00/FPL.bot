@@ -42,8 +42,13 @@ Thumbs.db
 # Data / Cache
 .cache/
 data/cache/
+data/plan.json
+data/plan.md
 .data/
 *.json.cache
+
+# Agent runtime outputs
+state/
 models/*.pkl
 models/*.onnx
 
