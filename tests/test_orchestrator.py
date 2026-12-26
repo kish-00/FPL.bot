@@ -6,6 +6,8 @@ team lookup, and weekly plan assembly.
 
 from __future__ import annotations
 
+import pytest
+
 from fplbot.agent.chip_agent import ChipDecision
 from fplbot.agent.orchestrator import (
     _current_and_next_gameweek,
@@ -81,3 +83,32 @@ def test_assemble_weekly_plan_with_chip_and_captain() -> None:
     assert draft.chip.chip == "Free Hit"
     assert "blank gameweek" in draft.rationale_summary
     assert draft.captain is not None
+
+
+def test_main_treats_empty_entry_id_as_omitted(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import fplbot.agent.orchestrator as orch_mod
+
+    seen: dict[str, object] = {}
+
+    class FakeOrchestrator:
+        def __init__(self, **kwargs: object) -> None:
+            seen["entry_id"] = kwargs.get("entry_id")
+
+        def run(self, gameweek: int | None = None, entry_id: int | None = None) -> object:
+            seen["gameweek"] = gameweek
+            return type(
+                "Draft",
+                (),
+                {"gameweek": 17, "chip": None, "captain": None, "transfers": []},
+            )()
+
+    monkeypatch.setattr(orch_mod, "Orchestrator", FakeOrchestrator)
+
+    assert orch_mod.main(["--entry-id", ""]) == 0
+    assert seen == {"entry_id": None, "gameweek": None}
+    assert "Gameweek 17" in capsys.readouterr().out
+
+    assert orch_mod.main(["--entry-id", "12345", "--gameweek", "18"]) == 0
+    assert seen == {"entry_id": 12345, "gameweek": 18}

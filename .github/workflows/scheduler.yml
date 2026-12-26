@@ -31,7 +31,11 @@ jobs:
         env:
           FPL_ENTRY_ID: ${{ secrets.FPL_ENTRY_ID }}
         run: |
-          python -m fplbot.agent.orchestrator --entry-id "${FPL_ENTRY_ID}"
+          if [ -n "${FPL_ENTRY_ID}" ]; then
+            python -m fplbot.agent.orchestrator --entry-id "${FPL_ENTRY_ID}"
+          else
+            python -m fplbot.agent.orchestrator
+          fi
 
       - name: Upload plan artifacts
         uses: actions/upload-artifact@v4

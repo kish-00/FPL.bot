@@ -451,13 +451,18 @@ class Orchestrator:
         return draft
 
 
+def _optional_int(value: str) -> int | None:
+    """Parse an optional int CLI argument; treat an empty value as omitted."""
+    return int(value) if value.strip() else None
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint: run the agent loop once."""
     import argparse
 
     parser = argparse.ArgumentParser(description="Run the FPL.bot agent loop once.")
-    parser.add_argument("--entry-id", type=int, default=None, help="FPL entry id")
-    parser.add_argument("--gameweek", type=int, default=None, help="Target gameweek")
+    parser.add_argument("--entry-id", type=_optional_int, default=None, help="FPL entry id")
+    parser.add_argument("--gameweek", type=_optional_int, default=None, help="Target gameweek")
     args = parser.parse_args(argv)
 
     orch = Orchestrator(entry_id=args.entry_id)
