@@ -291,6 +291,104 @@ def test_dry_run_does_not_mark_gameweek_processed(tmp_path: Path, monkeypatch) -
     assert json.loads(last_run.read_text())["gameweek"] == 17
 
 
+def test_extract_my_team_state_bank_from_top_level() -> None:
+    """Bank read from top-level data['bank'] (tenths of £m, /10 -> £m)."""
+    from fplbot.agent.orchestrator import _extract_my_team_state
+
+    data = {
+        "bank": 567890,  # 567890 tenths -> £56,789.0m (code divides by 10)
+        "entry_history": [
+            {"event": 18, "bank": 400000, "event_transfers": 0},
+        ],
+        "chips": [],
+    }
+    bank, ft, chips = _extract_my_team_state(data, 18)
+    assert bank == 56789.0
+    assert ft == 1  # 0 transfers made -> 1 free
+    assert chips == []
+
+
+def test_extract_my_team_state_bank_from_entry_history() -> None:
+    """Bank falls back to current GW entry_history entry."""
+    from fplbot.agent.orchestrator import _extract_my_team_state
+
+    data = {
+        "entry_history": [
+            {"event": 17, "bank": 300000, "event_transfers": 1},
+            {"event": 18, "bank": 450000, "event_transfers": 0},
+        ],
+        "chips": [],
+    }
+    bank, ft, chips = _extract_my_team_state(data, 18)
+    assert bank == 45000.0
+    assert ft == 1  # 0 transfers made -> 1 free
+
+
+def test_extract_my_team_state_free_transfers_derived() -> None:
+    """Free transfers derived from event_transfers (1 per GW, max 2)."""
+    from fplbot.agent.orchestrator import _extract_my_team_state
+
+    # 1 transfer already used -> 0 free remaining
+    data = {
+        "bank": 200000,
+        "entry_history": [{"event": 18, "bank": 200000, "event_transfers": 1}],
+        "chips": [],
+    }
+    bank, ft, chips = _extract_my_team_state(data, 18)
+    assert bank == 20000.0
+    assert ft == 0
+
+    # No entry_history, no transfers info -> default 1
+    data2 = {"bank": 200000, "chips": []}
+    _, ft2, _ = _extract_my_team_state(data2, 18)
+    assert ft2 == 1
+
+
+def test_extract_my_team_state_entry_history_is_dict() -> None:
+    """entry_history passed as a single dict (not a list) is handled."""
+    from fplbot.agent.orchestrator import _extract_my_team_state
+
+    data = {
+        "bank": 100000,
+        "entry_history": {"event": 18, "bank": 100000, "event_transfers": 0},
+        "chips": [],
+    }
+    bank, ft, chips = _extract_my_team_state(data, 18)
+    assert bank == 10000.0
+    assert ft == 1
+
+
+def test_extract_my_team_state_chips_returned_raw() -> None:
+    """Chips returned raw (mapping to title-case happens in orient())."""
+    from fplbot.agent.orchestrator import _extract_my_team_state
+
+    data = {
+        "bank": 100000,
+        "entry_history": [{"event": 18, "bank": 100000, "event_transfers": 0}],
+        "chips": [
+            {"name": "wildcard", "played": False},
+            {"name": "freehit", "played": True},
+        ],
+    }
+    bank, ft, chips = _extract_my_team_state(data, 18)
+    assert bank == 10000.0
+    assert chips == [
+        {"name": "wildcard", "played": False},
+        {"name": "freehit", "played": True},
+    ]
+
+
+def test_extract_my_team_state_no_entry_history_defaults() -> None:
+    """Missing entry_history still yields a bank and default free_transfers."""
+    from fplbot.agent.orchestrator import _extract_my_team_state
+
+    data = {"chips": []}
+    bank, ft, chips = _extract_my_team_state(data, 18)
+    assert bank == 0.0
+    assert ft == 1
+    assert chips == []
+
+
 def test_parse_event_deadline_accepts_iso_string() -> None:
     """Regression test for the live #21 crash: deadline_time is an ISO
     string from FPL, not a unix epoch — fromtimestamp() must not be called

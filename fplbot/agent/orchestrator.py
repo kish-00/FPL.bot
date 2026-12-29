@@ -76,6 +76,54 @@ def _parse_event_deadline(event: dict) -> datetime | None:
     return None
 
 
+def _extract_my_team_state(data: dict, current_gw: int) -> tuple[float, int, list[dict]]:
+    """Extract bank, free_transfers and chips from a /my-team/ response.
+
+    FPL /my-team/ returns:
+      - ``bank`` in tenths of a million at top level
+      - ``entry_history`` as a LIST of per-gameweek entries (current GW shows
+        the latest bank and transfers made)
+      - ``chips`` at top level
+      - ``free_transfers`` is not directly exposed — FPL grants 1 per GW
+        (rolls over, max 2) — so we derive it from transfers made this GW.
+
+    Returns (bank, free_transfers, chips).
+    """
+    # Bank: top-level field first (current available bank), then current GW's
+    # entry_history entry (tenths of £m).
+    bank_raw = data.get("bank")
+    entry_history = data.get("entry_history") or []
+    if isinstance(entry_history, dict):
+        entry_history = [entry_history]
+    if not isinstance(entry_history, list):
+        entry_history = []
+
+    current_entry = {}
+    for e in entry_history:
+        if isinstance(e, dict) and e.get("event") == current_gw:
+            current_entry = e
+            break
+    if not current_entry and entry_history:
+        current_entry = entry_history[-1]
+
+    if bank_raw is None:
+        bank_raw = current_entry.get("bank", 0)
+    bank = float(bank_raw or 0) / 10.0
+
+    # Free transfers: try top-level, then entry_history, then derive from
+    # transfers made this GW (1 free per GW, max 2).
+    free_transfers_raw = data.get("free_transfers")
+    if free_transfers_raw is None and isinstance(current_entry, dict):
+        free_transfers_raw = current_entry.get("free_transfers")
+    if free_transfers_raw is None:
+        event_transfers = int(current_entry.get("event_transfers", 0) or 0)
+        free_transfers_raw = max(0, min(2, 1 - event_transfers))
+    free_transfers = int(free_transfers_raw)
+
+    chips = data.get("chips") or []
+    return bank, free_transfers, chips
+
+
 def _teams_lookup(bootstrap: dict) -> dict[int, dict]:
     out: dict[int, dict] = {}
     for t in bootstrap.get("teams", []):
@@ -162,16 +210,7 @@ class Orchestrator:
                     player_map = {p.id: p for p in players}
                     actual_squad = [player_map[pid] for pid in picked_ids if pid in player_map]
 
-                    # Determine bank / free_transfers / chips from /my-team/.
-                    # FPL nests entry history under "entry_history"; bank is in
-                    # tenths of a million. Chips live either at top level or
-                    # inside entry_history. free_transfers is not exposed by
-                    # /my-team/, so fall back to a conservative default and
-                    # state remains marked as best-effort rather than precise.
-                    entry_history = data.get("entry_history", {}) or {}
-                    bank = float(entry_history.get("bank", data.get("bank", 0))) / 10.0
-                    free_transfers = int(entry_history.get("free_transfers", 1))
-                    chips = data.get("chips") or entry_history.get("chips") or []
+                    bank, free_transfers, chips = _extract_my_team_state(data, current_gw)
                     # FPL chip codes map to the title-case names the chip
                     # agent expects.
                     chip_name_map = {

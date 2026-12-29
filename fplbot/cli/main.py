@@ -280,11 +280,6 @@ def full(
     console.print("\n[bold green]Agent workflow complete![/bold green]")
 
 
-WORKER_URL = os.environ.get(
-    "FPLBOT_PUBLISH_URL", "https://fplbot-data-pipeline.fpl-bot.workers.dev"
-)
-
-
 @agent_app.command()
 def plan(
     entry_id: int | None = typer.Option(None, help="FPL entry id"),
@@ -321,11 +316,43 @@ def plan(
             "Use --confirm to publish.[/yellow]"
         )
     else:
-        # Optional bearer token for authenticated write endpoints.
-        headers = {"Content-Type": "application/json"}
+        # Refuse to publish a placeholder-squad plan — it is not the user's
+        # real team and publishing it would mislead anyone reading /api/plan
+        # (issue #11).
+        if draft.placeholder_squad:
+            console.print(
+                "[red]Refusing to publish: plan was computed from a "
+                "placeholder squad (no authenticated session available). "
+                "Run with --entry-id to use your real squad, or use "
+                "dry-run mode without --confirm.[/red]"
+            )
+            raise typer.Exit(code=1)
+
+        # Publish URL must come from the environment — no hardcoded fallback
+        # to an author-owned Worker (issue #31).
+        publish_url = os.environ.get("FPLBOT_PUBLISH_URL")
+        if not publish_url:
+            console.print(
+                "[red]Refusing to publish: FPLBOT_PUBLISH_URL is not set. "
+                "Set it to the public Worker API URL and re-run with "
+                "--confirm.[/red]"
+            )
+            raise typer.Exit(code=1)
+
+        # Bearer token is required for authenticated write endpoints.
         token = os.environ.get("FPLBOT_API_TOKEN")
-        if token:
-            headers["Authorization"] = f"Bearer {token}"
+        if not token:
+            console.print(
+                "[red]Refusing to publish: FPLBOT_API_TOKEN is not set. "
+                "Set it to the Worker's shared secret and re-run with "
+                "--confirm.[/red]"
+            )
+            raise typer.Exit(code=1)
+
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {token}",
+        }
         try:
             chip_payload = None
             if draft.chip and draft.chip.chip:
@@ -353,7 +380,7 @@ def plan(
                 for t in draft.transfers
             ]
             resp = requests.post(
-                f"{WORKER_URL}/api/plan",
+                f"{publish_url}/api/plan",
                 json={
                     "gameweek": draft.gameweek,
                     "entry_id": entry_id,
@@ -377,13 +404,20 @@ def run(
     entry_id: int | None = typer.Option(None, help="FPL entry id"),
 ) -> None:
     """Trigger a plan run through the public Worker API."""
+    publish_url = os.environ.get("FPLBOT_PUBLISH_URL")
+    if not publish_url:
+        console.print(
+            "[red]FPLBOT_PUBLISH_URL is not set. "
+            "Set it to the public Worker API URL and re-run.[/red]"
+        )
+        raise typer.Exit(code=1)
     try:
         headers = {"Content-Type": "application/json"}
         token = os.environ.get("FPLBOT_API_TOKEN")
         if token:
             headers["Authorization"] = f"Bearer {token}"
         resp = requests.post(
-            f"{WORKER_URL}/api/run",
+            f"{publish_url}/api/run",
             json={"source": "cli", "entryId": entry_id},
             headers=headers,
             timeout=30,
@@ -398,14 +432,19 @@ def run(
 @agent_app.command()
 def status() -> None:
     """Read the latest published plan and Worker health."""
+    publish_url = os.environ.get("FPLBOT_PUBLISH_URL")
+    if not publish_url:
+        console.print("[yellow]FPLBOT_PUBLISH_URL is not set — cannot query Worker.[/yellow]")
+        return
+
     try:
-        health = requests.get(f"{WORKER_URL}/api/health", timeout=15).json()
+        health = requests.get(f"{publish_url}/api/health", timeout=15).json()
         console.print(f"Worker health: {health.get('status')} ({health.get('ts')})")
     except Exception:
         console.print("[yellow]Worker health check failed[/yellow]")
 
     try:
-        plan = requests.get(f"{WORKER_URL}/api/plan", timeout=15).json()
+        plan = requests.get(f"{publish_url}/api/plan", timeout=15).json()
         console.print("\n[bold]Latest published plan:[/bold]")
         console.print(f"  Gameweek: {plan.get('gameweek')} | Chip: {plan.get('chip') or 'none'}")
         console.print(f"  Rationale: {plan.get('rationale_summary', 'n/a')}")
