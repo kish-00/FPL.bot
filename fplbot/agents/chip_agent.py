@@ -48,7 +48,7 @@ def optimize_chip_timing(
         # GW with most teams having favorable fixtures (difficulty <= 2)
         wildcard_scores = {}
         for gw in range(1, gameweeks_remaining + 1):
-            if gw not in fixture_difficulty_matrix:
+            if not fixture_difficulty_matrix.get(gw):
                 continue
             easy_teams = sum(1 for diff in fixture_difficulty_matrix[gw].values() if diff <= 2)
             wildcard_scores[gw] = easy_teams
@@ -68,7 +68,7 @@ def optimize_chip_timing(
     if "Free Hit" in available_chips:
         fh_scores = {}
         for gw in range(1, gameweeks_remaining + 1):
-            if gw not in fixture_difficulty_matrix:
+            if not fixture_difficulty_matrix.get(gw):
                 continue
             # Sum of inverse difficulty (easier = higher score)
             total_ease = sum(6 - d for d in fixture_difficulty_matrix[gw].values())
@@ -86,7 +86,7 @@ def optimize_chip_timing(
     if "Bench Boost" in available_chips:
         bb_scores = {}
         for gw in range(1, gameweeks_remaining + 1):
-            if gw not in fixture_difficulty_matrix:
+            if not fixture_difficulty_matrix.get(gw):
                 continue
             # Bench boost benefits from high-scoring fixtures (easy defense)
             easy_defense = sum(1 for diff in fixture_difficulty_matrix[gw].values() if diff <= 2)
@@ -107,7 +107,7 @@ def optimize_chip_timing(
     if "Triple Captain" in available_chips:
         tc_scores = {}
         for gw in range(1, gameweeks_remaining + 1):
-            if gw not in fixture_difficulty_matrix:
+            if not fixture_difficulty_matrix.get(gw):
                 continue
             # Best single fixture (easiest overall)
             min_difficulty = min(fixture_difficulty_matrix[gw].values())
