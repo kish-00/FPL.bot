@@ -512,7 +512,7 @@ def test_run_no_gameweek_string_deadline_future_stays_with_current_gw(
         bootstrap = {
             "events": [
                 {"id": 16, "is_current": False, "deadline_time": "2026-12-19T11:00:00Z"},
-                {"id": 17, "is_current": True, "deadline_time": "2026-12-30T11:00:00Z"},  # future
+                {"id": 17, "is_current": True, "deadline_time": "2026-12-31T11:00:00Z"},  # future
                 {"id": 18, "is_next": True, "deadline_time": "2027-01-02T18:00:00Z"},
             ],
             "teams": [],
