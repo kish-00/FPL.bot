@@ -64,9 +64,27 @@ def test_difficulty_single_and_double() -> None:
 
 def test_difficulty_window() -> None:
     matrix = FixtureMatrix(FIXTURES)
-    # Team 1: GW19 diff 3 (away? no, home vs 2 dh=3), GW20 double avg 3, GW21 blank -> None.
+    # Team 1: GW19 diff 3 (home vs 2 dh=3), GW20 double avg 3, GW21 blank -> None.
     # Window of 3 from GW19: [3, 3] average = 3.0 (GW21 blank excluded).
     val = matrix.difficulty_window(1, 3)
+    assert val is not None
+    assert abs(val - 3.0) < 1e-9
+
+
+def test_difficulty_window_anchored_at_start_gw() -> None:
+    """difficulty_window(start_gw=GW20) must not cite GW19 fixtures (issue #24)."""
+    matrix = FixtureMatrix(FIXTURES)
+    # From GW20: GW20 diff 3, GW21 blank -> only GW20 counts -> avg 3.0.
+    val = matrix.difficulty_window(1, 3, start_gw=20)
+    assert val is not None
+    assert abs(val - 3.0) < 1e-9
+
+
+def test_difficulty_window_ignores_gw1_when_start_gw_is_later() -> None:
+    """With start_gw=20, GW19 must not be included in the window."""
+    matrix = FixtureMatrix(FIXTURES)
+    # Window of 2 from GW20: [3] (GW21 blank excluded) -> avg 3.0.
+    val = matrix.difficulty_window(1, 2, start_gw=20)
     assert val is not None
     assert abs(val - 3.0) < 1e-9
 

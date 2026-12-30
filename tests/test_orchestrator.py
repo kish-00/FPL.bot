@@ -550,3 +550,79 @@ def test_run_no_gameweek_string_deadline_future_stays_with_current_gw(
     draft = orch.run(gameweek=None)
     assert draft.kind == "plan"
     assert draft.gameweek == 17  # deadline not passed -> stay with current
+
+
+def test_solver_failure_uses_empty_placeholder_not_phantom_squad(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Solver failure during orient() must not silently substitute a phantom
+    squad (issue #27). The placeholder should be empty and placeholder=True."""
+    last_run = tmp_path / "last_run.json"
+    journal = tmp_path / "journal.md"
+    plan_json = tmp_path / "plan.json"
+    plan_md = tmp_path / "plan.md"
+    monkeypatch.setattr(orch_mod, "LAST_RUN", last_run)
+    monkeypatch.setattr(orch_mod, "JOURNAL", journal)
+    monkeypatch.setattr(orch_mod, "PLAN_JSON", plan_json)
+    monkeypatch.setattr(orch_mod, "PLAN_MD", plan_md)
+    last_run.write_text(
+        json.dumps(
+            {
+                "last_run": "2026-12-24T13:16:13Z",
+                "gameweek": 16,
+                "decisions": {"gameweek": 16},
+            }
+        )
+    )
+
+    def failing_solve(*args, **kwargs):
+        raise RuntimeError("solver exploded")
+
+    monkeypatch.setattr("fplbot.optimize.single_period.solve_single_period", failing_solve)
+
+    from fplbot.agent.guardrails import Guardrails
+
+    def fake_observe():
+        bootstrap = {
+            "events": [
+                {"id": 18, "is_current": True, "deadline_time": "2027-01-02T18:00:00Z"},
+            ],
+            "teams": [],
+        }
+        return bootstrap, [], FixtureMatrix([])
+
+    orch = Orchestrator(entry_id=None, guardrails=Guardrails(dry_run=False, confirm=True))
+    monkeypatch.setattr(orch, "observe", fake_observe)
+
+    # Monkeypatch orient to verify the placeholder is empty when solver fails.
+    original_orient = orch.orient
+    called = {}
+
+    def wrapped_orient(bootstrap, current_gw):
+        state = original_orient(bootstrap, current_gw)
+        called["state"] = state
+        return state
+
+    monkeypatch.setattr(orch, "orient", wrapped_orient)
+
+    def fake_decide(matrix, bootstrap, state):
+        from fplbot.agent.transfer_plan import TransferDecision
+
+        td = TransferDecision(
+            action="HOLD",
+            transfers=[],
+            plan=None,
+            hit_cost=0,
+            expected_gain_2gw=0.0,
+            reason="hold",
+        )
+        return None, td, []
+
+    monkeypatch.setattr(orch, "decide", fake_decide)
+
+    draft = orch.run(gameweek=18)
+    assert draft.kind == "plan"
+    # Placeholder squad must be empty (not a phantom squad the user doesn't own).
+    assert called["state"]["placeholder"] is True
+    assert called["state"]["squad"] == []
+    assert called["state"]["session_available"] is False

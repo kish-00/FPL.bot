@@ -1,21 +1,24 @@
 .PHONY: help install test check lint deploy agent-squad agent-transfers agent-chips agent-captain agent-full
 
-PYTHON ?= python3
+# Use the venv Python if present, fall back to system python3.
+VENV_PYTHON ?= .venv/bin/python
+PYTHON ?= $(if $(wildcard $(VENV_PYTHON)),$(VENV_PYTHON),python3)
 PIP ?= pip3
+RUFF ?= $(if $(wildcard $(VENV_PYTHON)),.venv/bin/ruff,ruff)
 
 help: ## Show this help message
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
 
 install: ## Install Python dependencies
-	$(PIP) install -e .
-	playwright install
+	$(PIP) install -e ".[dev]"
+	playwright install chromium
 
 test: ## Run test suite
 	$(PYTHON) -m pytest tests/ -v
 
 check: ## Lint and type-check
-	ruff check .
-	ruff format --check .
+	$(RUFF) check .
+	$(RUFF) format --check .
 
 lint: check ## Alias for check
 
