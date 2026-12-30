@@ -2,7 +2,7 @@
 difficulties (blank weeks / beyond the feed) must be ignored by every chip
 ranking, not crash ``min()`` or win a zero-score tie."""
 
-from fplbot.agents.chip_agent import optimize_chip_timing
+from fplbot.agent.cli_compat import optimize_chip_timing
 
 ALL_CHIPS = ("Wildcard", "Free Hit", "Bench Boost", "Triple Captain")
 

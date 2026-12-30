@@ -40,7 +40,7 @@ def draft(
     gameweek: int | None = typer.Option(None, help="Target gameweek"),
 ) -> None:
     """Build optimal FPL draft squad using the agent."""
-    from fplbot.agents.draft_agent import draft_agent
+    from fplbot.agent.cli_compat import draft_agent
 
     console.print(f"[bold green]Building optimal squad (budget: £{budget}m)...[/bold green]")
     result = draft_agent(budget=budget, use_ml=use_ml, horizon_gw=gameweek)
@@ -129,14 +129,14 @@ def transfers(
     if entry_id is None:
         raise typer.BadParameter("--entry-id is required")
 
-    from fplbot.agents.transfer_agent import recommend_transfers
+    from fplbot.agent.cli_compat import recommend_transfers
     from fplbot.data.fetcher import fetch_players
 
     console.print(f"[bold green]Analyzing transfers for Gameweek {gameweek}...[/bold green]")
 
-    players = fetch_players()
     # entry_id is required above; use the real entry squad. _squad_for_entry
     # exits with a clear message if authentication fails (no phantom squad).
+    players = fetch_players()
     current_squad = _squad_for_entry(entry_id, players)
     result = recommend_transfers(
         current_squad=current_squad,
@@ -166,7 +166,7 @@ def transfers(
 @app.command()
 def chips() -> None:
     """Optimize chip timing across the season."""
-    from fplbot.agents.chip_agent import optimize_chip_timing
+    from fplbot.agent.cli_compat import optimize_chip_timing
 
     console.print("[bold green]Analyzing chip timing across 38 gameweeks...[/bold green]")
     result = optimize_chip_timing()
@@ -193,13 +193,11 @@ def captain(
     if entry_id is None:
         raise typer.BadParameter("--entry-id is required")
 
-    from fplbot.agents.captain_agent import recommend_captain
-    from fplbot.data.fetcher import fetch_players
+    from fplbot.agent.cli_compat import recommend_captain
 
     console.print(f"[bold green]Analyzing captain options for Gameweek {gameweek}...[/bold green]")
 
-    players = fetch_players()
-    result = recommend_captain(gameweek=gameweek, all_players=players)
+    result = recommend_captain(gameweek=gameweek)
 
     cap = result["captain"]
     vc = result["vice_captain"]
@@ -238,14 +236,14 @@ def full(
 
     # Phase 1: Squad optimization
     console.print("\n[bold blue]PHASE 1:[/bold blue] Squad Optimization")
-    from fplbot.agents.draft_agent import draft_agent
+    from fplbot.agent.cli_compat import draft_agent
 
     squad_result = draft_agent(budget=budget, use_ml=True, horizon_gw=gameweek)
     console.print(f"  Squad: {squad_result['total_xp']} xP, £{squad_result['total_cost']}m")
 
     # Phase 2: Transfers
     console.print("\n[bold blue]PHASE 2:[/bold blue] Transfer Recommendations")
-    from fplbot.agents.transfer_agent import recommend_transfers
+    from fplbot.agent.cli_compat import recommend_transfers
     from fplbot.data.fetcher import fetch_players
 
     players = fetch_players()
@@ -262,7 +260,7 @@ def full(
 
     # Phase 3: Chips
     console.print("\n[bold blue]PHASE 3:[/bold blue] Chip Timing")
-    from fplbot.agents.chip_agent import optimize_chip_timing
+    from fplbot.agent.cli_compat import optimize_chip_timing
 
     chip_result = optimize_chip_timing()
     overall = chip_result.get("overall_recommendation", {})
@@ -270,9 +268,9 @@ def full(
 
     # Phase 4: Captain
     console.print("\n[bold blue]PHASE 4:[/bold blue] Captain Selection")
-    from fplbot.agents.captain_agent import recommend_captain
+    from fplbot.agent.cli_compat import recommend_captain
 
-    captain_result = recommend_captain(gameweek=gameweek, all_players=players)
+    captain_result = recommend_captain(gameweek=gameweek)
     if captain_result["captain"]:
         console.print(f"  Captain: {captain_result['captain']['player']}")
         console.print(f"  Expected: {captain_result['captain']['expected_points']} pts")
