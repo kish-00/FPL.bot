@@ -30,7 +30,7 @@ from fplbot.optimize.single_period import solve_single_period
 
 def draft_agent(
     budget: float = 100.0,
-    use_ml: bool = True,
+    use_ml: bool = False,
     horizon_gw: int | None = None,
 ) -> dict[str, Any]:
     """Build optimal draft squad using the single-period MILP solver.

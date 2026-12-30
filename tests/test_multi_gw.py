@@ -216,3 +216,90 @@ def test_solve_multi_gameweek_allows_transfers_at_gw1_with_current_squad() -> No
     # Either the terrible MID was dropped or the great MID was brought in:
     # GW1 transfers were not frozen to zero.
     assert current_mid.id not in gw1_ids or great_mid.id in gw1_ids
+
+
+def test_multi_gw_excludes_unavailable_players_from_buy_pool() -> None:
+    """Regression test for issue #26b: unavailable players (status != 'a')
+    must never be selected into the squad or starting XI by the MILP."""
+    players = _make_players()
+    # Mark one MID as unavailable (not available / injured). Pick one NOT in the
+    # current squad (squad takes the first 5 MIDs; the 6th is in the buy pool).
+    all_mids = [p for p in players if p.position == "MID"]
+    unavailable_mid = all_mids[5]
+    unavailable_mid.status = "n"  # not available
+
+    current_squad = _make_valid_squad(players)
+    # Ensure the unavailable MID is NOT in the current squad (it's in the buy pool).
+    squad_ids = {p.id for p in current_squad}
+    assert unavailable_mid.id not in squad_ids
+
+    result = solve_multi_gameweek(
+        horizon=3,
+        budget=100.0,
+        current_squad=current_squad,
+        players=players,
+        available_chips=[],
+        solver_time_limit=60,
+        max_pool=50,
+    )
+
+    for plan in result.horizon:
+        squad_ids = {p.id for p in plan.squad}
+        starting_ids = {p.id for p in plan.starting_11}
+        assert unavailable_mid.id not in squad_ids
+        assert unavailable_mid.id not in starting_ids
+
+
+def test_multi_gw_excludes_zero_chance_players_from_buy_pool() -> None:
+    """Regression test for issue #26b: players with zero chance of playing
+    must never be selected into the squad or starting XI by the MILP."""
+    players = _make_players()
+    zero_chance_mid = [p for p in players if p.position == "MID"][5]
+    zero_chance_mid.chance_of_playing_next_round = 0
+
+    current_squad = _make_valid_squad(players)
+    squad_ids = {p.id for p in current_squad}
+    assert zero_chance_mid.id not in squad_ids
+
+    result = solve_multi_gameweek(
+        horizon=3,
+        budget=100.0,
+        current_squad=current_squad,
+        players=players,
+        available_chips=[],
+        solver_time_limit=60,
+        max_pool=50,
+    )
+
+    for plan in result.horizon:
+        squad_ids = {p.id for p in plan.squad}
+        starting_ids = {p.id for p in plan.starting_11}
+        assert zero_chance_mid.id not in squad_ids
+        assert zero_chance_mid.id not in starting_ids
+
+
+def test_multi_gw_keeps_unavailable_current_squad_players() -> None:
+    """Regression test for issue #26b: unavailable players already owned in the
+    current squad must be retained (the solver can transfer them out, but must
+    not be forced to drop them via pool exclusion)."""
+    players = _make_players()
+    current_squad = _make_valid_squad(players)
+    # Make an owned GK unavailable — the solver must still be allowed to keep
+    # or transfer them, not exclude them from the pool entirely.
+    owned_gk = next(p for p in current_squad if p.position == "GK")
+    owned_gk.status = "n"
+
+    result = solve_multi_gameweek(
+        horizon=3,
+        budget=100.0,
+        current_squad=current_squad,
+        players=players,
+        available_chips=[],
+        solver_time_limit=60,
+        max_pool=50,
+    )
+
+    assert len(result.horizon) == 3
+    for plan in result.horizon:
+        assert len(plan.squad) == 15
+        assert len(plan.starting_11) == 11

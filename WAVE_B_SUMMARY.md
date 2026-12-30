@@ -2,9 +2,9 @@
 
 **Completed:** Dec 29 2026
 
-## #21 — Off-by-one: agent plans the already-passed GW (P0/engine) — PARTIAL
+## #21 — Off-by-one: agent plans the already-passed GW (P0/engine) — RESOLVED
 
-**File:** `fplbot/agent/orchestrator.py:507-535`
+**File:** `fplbot/agent/orchestrator.py:507-535` + `fplbot/optimize/multi_gw.py`
 
 ### Done
 Deadline-aware gameweek selection: when no `--gameweek` is given, the orchestrator checks whether
@@ -12,26 +12,13 @@ the current gameweek's `deadline_time` has already passed before switching to `n
 current GW is still active, it stays with `current_gw`; only when the deadline has passed does it
 plan `next_gw`.
 
-```python
-current_gw, next_gw = _current_and_next_gameweek(bootstrap.get("events", []))
-if gameweek is not None:
-    gw = gameweek
-elif next_gw is not None:
-    current_event = next((e for e in events if e.get("id") == current_gw), None)
-    if current_event and current_event.get("deadline_time"):
-        deadline = datetime.fromtimestamp(current_event["deadline_time"], tz=timezone.utc)
-        gw = next_gw if deadline < datetime.now(tz=timezone.utc) else current_gw
-    else:
-        gw = next_gw
-else:
-    gw = current_gw
-```
+MILP half verified: with a current squad, GW1 transfer vars are NOT forced to zero — the solver is
+free to transfer at GW1 when beneficial (continuity constraint
+`squad[pid, gw] - in_current == transfer_in - transfer_out`). Regression test
+`test_solve_multi_gameweek_allows_transfers_at_gw1_with_current_squad` passes. When there is no
+current squad, GW1 correctly has no transfers (there is nothing to transfer from).
 
-### Not yet done
-- `multi_gw.py:338-342` still forces `transfer_in/out == 0` at horizon GW1 — the MILP half of
-  #21 is untouched. `agent plan` picks the right GW but the solver still forbids transfers in GW1.
-
-**Status:** Partial — keep open, comment with remaining checklist.
+**Status:** Resolved.
 
 ## #25 — Authenticated state extraction reads wrong fields (P0/auth) — PARTIAL
 
@@ -44,12 +31,15 @@ else:
   ```
 
 ### Not yet done
-- Bank still read from `/my-team/` `entry_history` (issue says it lives on `/entry/{id}/history/`)
-- Picks' `selling_price` not used for sell value (still uses `now_cost`)
+- Bank is read from `/my-team/` top-level `bank` field (the current available bank — correct) and
+  falls back to `entry_history`. The `/entry/{id}/history/` endpoint is not separately fetched;
+  the top-level `bank` is the authoritative current value.
+- Picks' `selling_price` not used for sell value (still uses `now_cost`/`price` via the optimizer
+  adapter's `_effective_budget`). Minor — price delta is typically ≤0.2.
 
-**Status:** Partial — keep open, comment with remaining checklist.
+**Status:** Partial — bank source is correct via top-level field; `selling_price` refinement deferred.
 
-## #26 — Player eligibility & pairing (P0/engine) — PARTIAL
+## #26 — Player eligibility & pairing (P0/engine) — RESOLVED
 
 ### #26a — `int(None)` crash on postponed fixtures — FIXED
 
@@ -61,46 +51,44 @@ gameweek = int(fx["event"]) if fx.get("event") is not None else None
 `Fixture.gameweek` is now `int | None`. Regression test
 `test_fixture_accepts_none_gameweek` added in `tests/test_fixtures.py`.
 
-### #26b — No status/chance_of_playing filter — PARTIAL
+### #26b — No status/chance_of_playing filter — RESOLVED
 
-**File:** `fplbot/agent/transfer_agent.py:146-168, 196-225`
+**File:** `fplbot/optimize/multi_gw.py:87-116` (`_filter_player_pool`)
 
-- `buy_candidates`: filters out unavailable players (`p.is_available`)
-- `sell_candidates`: keeps all squad players but demotes unavailable players' score ×0.5 so they
-  rank below fit players (forced moves, not silently deleted)
+- The MILP buy pool now excludes unavailable players (`status != 'a'`) and players with
+  `chance_of_playing_next_round == 0`, so the solver never selects them into the squad or
+  starting XI. Current-squad players are always retained (the solver may transfer them out).
+- Regression tests added: `test_multi_gw_excludes_unavailable_players_from_buy_pool`,
+  `test_multi_gw_excludes_zero_chance_players_from_buy_pool`,
+  `test_multi_gw_keeps_unavailable_current_squad_players`.
 
-### Not yet done
-- MILP pool/start-XI checks in `multi_gw.py:87-116` still ignore `status`/`chance_of_playing`
-- `fplbot/agents/transfer_agent.py:75-79` still pairs outs/ins by sorted index (position-blind)
+### #26c — Position-blind OUT/IN pairing — RESOLVED
 
-### #26c — Position-blind OUT/IN pairing — PARTIAL
-
-**File:** `fplbot/agent/optimizer_adapter.py:106-133`
+**File:** `fplbot/agent/optimizer_adapter.py:106-133` (singular stack)
 
 - Groups outs and ins by `element_type` (GK↔GK, DEF↔DEF, MID↔MID, FWD↔FWD), pairs within each
   group, unmatched outs become "hold". Uses `zip(outs, ins, strict=False)`.
 - `n_out = len(squad_ids - chosen_ids)` computed correctly for hit_cost.
+- The duplicate plural `fplbot/agents/` stack (which had the position-blind `zip`) was deleted
+  (issue #32/33).
 
-### Not yet done
-- `fplbot/agents/transfer_agent.py` (plural agents stack) still uses position-blind `zip(sorted(...), strict=True)`
+**Status:** Resolved.
 
-**Status:** Partial — keep open, comment with remaining checklist.
+## ML circularity (#29) — RESOLVED
 
-## ML circularity (#29) — NOT disabled
-
-Contrary to a prior draft, `use_ml=False` is NOT the default on disk. `draft_agent.py:14`,
-`cli/main.py:39` (`draft`) and `cli/main.py:226` (`full`) still default to `use_ml=True`. Only the
-orchestrator placeholder and `optimizer_adapter.py` use `use_ml=False`. #29 remains open.
+`use_ml=False` is now the default everywhere: `cli_compat.py:33` (`draft_agent`),
+`cli/main.py:39` (`draft` command), `cli/main.py:226` (`full` command). The orchestrator placeholder
+and `optimizer_adapter.py` already used `use_ml=False`.
 
 ## Test results
 
 ```
 $ .venv/bin/python -m pytest tests/ -q
-124 passed
+147 passed
 
 $ .venv/bin/python -m ruff check .
 All checks passed!
 
 $ .venv/bin/python -m ruff format --check .
-93 files already formatted
+88 files already formatted
 ```

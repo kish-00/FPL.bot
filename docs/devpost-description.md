@@ -85,7 +85,7 @@ solver extensions cannot run on the Workers runtime.
 - Complete weekly plan (transfers, captain, chip) generated from live FPL
   data with rationales
 - Idempotent scheduled runs verified by double-run testing
-- 117 passing tests; recommendation-first safety posture documented
+- 147 passing tests; recommendation-first safety posture documented
 
 ---
 

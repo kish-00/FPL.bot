@@ -36,7 +36,7 @@ console = Console()
 @app.command()
 def draft(
     budget: float = typer.Option(100.0, help="Squad budget in millions"),
-    use_ml: bool = typer.Option(True, help="Use ML predictions instead of FPL ep_next"),
+    use_ml: bool = typer.Option(False, help="Use ML predictions instead of FPL ep_next"),
     gameweek: int | None = typer.Option(None, help="Target gameweek"),
 ) -> None:
     """Build optimal FPL draft squad using the agent."""
@@ -238,7 +238,7 @@ def full(
     console.print("\n[bold blue]PHASE 1:[/bold blue] Squad Optimization")
     from fplbot.agent.cli_compat import draft_agent
 
-    squad_result = draft_agent(budget=budget, use_ml=True, horizon_gw=gameweek)
+    squad_result = draft_agent(budget=budget, use_ml=False, horizon_gw=gameweek)
     console.print(f"  Squad: {squad_result['total_xp']} xP, £{squad_result['total_cost']}m")
 
     # Phase 2: Transfers

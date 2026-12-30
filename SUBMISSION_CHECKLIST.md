@@ -19,10 +19,10 @@
 ### Code Quality
 - [x] All agent modules import correctly: `fplbot.agent.*`
 - [x] CLI commands work: `fplbot agent draft`, `transfers`, `chips`, `captain`, `full`
-- [x] Tests pass: `pytest tests/ -v` (144 passed)
+- [x] Tests pass: `pytest tests/ -v` (147 passed)
 - [x] Lint passes: `ruff check .`
 - [x] No hardcoded API keys or secrets in code
-- [~] Submission ownership audit: entrant Kish-00 authors all commits at HEAD; one historical commit (288d56d, MakaBaka, external PR #39) is an ancestor of HEAD but was reverted (d7f22c8) and reimplemented as entrant-authored code (f275cb4). Decide whether to rewrite history to fully remove external authorship before final tag. See `docs/challenge-checklist.md`.
+- [~] Submission ownership audit: entrant Kish-00 authors all commits at HEAD; one historical commit (288d56d, MakaBaka, external PR #39) is an ancestor of HEAD but was reverted (d7f22c8) and reimplemented as entrant-authored code (f275cb4). Git blame at HEAD shows zero external-authored lines. Kept as-is per challenge-checklist rule (reverted + reimplemented before freeze) — do not rewrite history.
 
 ### Documentation
 - [x] README_competition.md describes the challenge entry
@@ -40,7 +40,7 @@
 ### Submission Artifacts
 - [x] GitHub repository public and accessible
 - [ ] Repository URL submitted to Devpost challenge
-- [ ] Demo video or screenshots — 2 screenshots exist (need ≥3 + <2 min narrated video)
+- [ ] Demo video or screenshots — 5 screenshots exist (≥3 met); still need <2 min narrated video
 - [ ] Challenge submission form completed on Devpost
 
 ---

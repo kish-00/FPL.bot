@@ -87,13 +87,26 @@ class MultiGWResult:
 def _filter_player_pool(
     players: list[Player], current_squad_ids: set[int] | None, max_pool: int = 200
 ) -> list[Player]:
-    """Filter the player pool to a manageable size for the MILP solver."""
+    """Filter the player pool to a manageable size for the MILP solver.
+
+    Unavailable players (status != 'a', or zero chance of playing) are
+    excluded from the buy pool so the MILP never selects them into the
+    starting XI or squad (issue #26b). Current-squad players are always
+    retained so the solver can keep or transfer them out.
+    """
     if current_squad_ids is None:
         current_squad_ids = set()
 
     squad_players = [p for p in players if p.id in current_squad_ids]
 
-    others = [p for p in players if p.id not in current_squad_ids]
+    def _is_buyable(p: Player) -> bool:
+        if not p.is_available:
+            return False
+        return not (
+            p.chance_of_playing_next_round is not None and p.chance_of_playing_next_round == 0
+        )
+
+    others = [p for p in players if p.id not in current_squad_ids and _is_buyable(p)]
     others.sort(key=lambda p: p.ep_next or 0, reverse=True)
 
     per_pos: dict[int, list[Player]] = {}

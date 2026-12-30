@@ -48,5 +48,5 @@ submission-package: ## Create submission package (excludes caches, state, env, n
 	@mkdir -p submission
 	@rm -f submission/fpl-bot-agent.zip
 	@zip -r submission/fpl-bot-agent.zip fplbot/ docs/ wrangler.jsonc dashboard/ README.md README_competition.md pyproject.toml Makefile tests/ agent-network.json \
-		-x '*__pycache__*' -x '*.pyc' -x '*.pyo' -x '.env' -x '.env.*' -x 'storage_state.json' -x '.cache/*' -x '*/node_modules/*' -x 'dashboard/node_modules/*' -x 'dashboard/dist/*' -x '.git/*' -x '.venv/*' -x 'worker-configuration.d.ts' -x '.wrangler/*'
+		-x '*__pycache__*' -x '*.pyc' -x '*.pyo' -x '.env' -x '.env.*' -x 'storage_state.json' -x '.cache/*' -x '*/node_modules/*' -x 'dashboard/node_modules/*' -x 'dashboard/dist/*' -x 'dashboard/.wrangler/*' -x '.git/*' -x '.venv/*' -x 'worker-configuration.d.ts' -x '.wrangler/*' -x '.wrangler/**'
 	@echo "Package created at submission/fpl-bot-agent.zip"
