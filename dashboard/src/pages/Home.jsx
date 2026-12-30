@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { Card, Skeleton } from '../components/Card';
 import { api } from '../lib/api';
 import {
@@ -23,74 +23,6 @@ export function HomePage() {
   const [timeLeft, setTimeLeft] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    async function fetchData() {
-      try {
-        const bootstrap = await api.bootstrap();
-        const elements = bootstrap.elements || [];
-        if (!cancelled) setPlayers(elements);
-        if (!cancelled) setTotalPlayers(elements.length);
-
-        const events = bootstrap.events || [];
-        const upcoming = events.filter((gw) => !gw.finished);
-        if (!cancelled) setGameweeks(events);
-        if (!cancelled) setUpcomingGWs(upcoming.length);
-
-        try {
-          const p = await api.plan();
-          if (!cancelled) setPlan(p);
-        } catch {
-          // Plan not published yet.
-        }
-
-        const risers = elements.filter((p) => (p.cost_change_event || 0) > 0).length;
-        const fallers = elements.filter((p) => (p.cost_change_event || 0) < 0).length;
-        if (!cancelled) setPriceChanges(`${risers} up / ${fallers} down`);
-
-        const health = await api.health();
-        if (!cancelled) setSystemHealth(health.status || 'unknown');
-      } catch (err) {
-        if (!cancelled) setError('Failed to load dashboard data.');
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }
-
-    fetchData();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const nextGw = gameweeks.find((gw) => !gw.finished && gw.is_next) || gameweeks.find((gw) => !gw.finished);
-  const deadline = plan?.deadline || nextGw?.deadline_time;
-  const deadlineLabel = nextGw ? `GW ${nextGw.id} deadline` : 'Next deadline';
-
-  useEffect(() => {
-    if (!deadline) return;
-    const tick = () => {
-      const diff = new Date(deadline).getTime() - Date.now();
-      setTimeLeft(diff > 0 ? diff : 0);
-    };
-    tick();
-    const interval = setInterval(tick, 1000);
-    return () => clearInterval(interval);
-  }, [deadline]);
-
-  const formatCountdown = (ms) => {
-    if (!ms || ms <= 0) return '00:00:00';
-    const totalSeconds = Math.floor(ms / 1000);
-    const days = Math.floor(totalSeconds / 86400);
-    const hours = Math.floor((totalSeconds % 86400) / 3600);
-    const minutes = Math.floor((totalSeconds % 3600) / 60);
-    const seconds = totalSeconds % 60;
-    if (days > 0) {
-      return `${days}d ${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-    }
-    return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-  };
 
   const changeOf = (p) => Number(p.cost_change_event || p.cost_change_start || 0);
   const allRising = players.filter((p) => changeOf(p) > 0).sort((a, b) => changeOf(b) - changeOf(a));
@@ -135,15 +67,6 @@ export function HomePage() {
       loaded: systemHealth !== null,
     },
   ];
-
-  if (error) {
-    return (
-      <div className="bg-amber-50 border border-amber-200 rounded-xl p-6">
-        <h2 className="text-lg font-bold text-amber-900 mb-2">Dashboard unavailable</h2>
-        <p className="text-amber-800">{error}</p>
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-6">
@@ -243,120 +166,6 @@ export function HomePage() {
           )}
         </Card>
       </div>
-
-      <Card className="mb-8">
-        <h3 className="text-lg font-display font-bold text-ink mb-4 flex items-center gap-2">
-          <ShieldCheck size={20} className="text-accent" />
-          Chip Strategy
-        </h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div>
-            <p className="text-sm font-medium text-muted mb-2">Available chips</p>
-            <div className="flex flex-wrap gap-2">
-              {chipsRemaining.length > 0 ? (
-                chipsRemaining.map((chip) => (
-                  <span key={chip} className="px-3 py-1.5 rounded-full border border-border text-xs font-medium bg-white text-ink">
-                    {chip}
-                  </span>
-                ))
-              ) : (
-                <span className="text-xs text-muted">No chip data published yet</span>
-              )}
-            </div>
-          </div>
-          <div>
-            <p className="text-sm font-medium text-muted mb-2">Agent recommendation</p>
-            <div className="bg-slateLight rounded-xl p-4 border border-border">
-              {recommendedChip ? (
-                <>
-                  <p className="text-sm font-medium text-ink">
-                    {recommendedChip.chip ? (
-                      <>
-                        Use <span className="font-bold">{recommendedChip.chip}</span>
-                      </>
-                    ) : (
-                      'Hold all chips'
-                    )}
-                  </p>
-                  {recommendedChip.why && (
-                    <p className="text-xs text-muted mt-1">{recommendedChip.why}</p>
-                  )}
-                </>
-              ) : (
-                <p className="text-sm text-muted">No chip recommendation published yet.</p>
-              )}
-            </div>
-          </div>
-        </div>
-      </Card>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-        <Card>
-          <h3 className="text-lg font-display font-bold text-ink mb-4 flex items-center gap-2">
-            <Bot size={20} className="text-accent" />
-            About the Agent
-          </h3>
-          <div className="space-y-3 text-sm">
-            <p className="text-muted">
-              FPL.bot is an autonomous agent for Fantasy Premier League management. It observes live
-              FPL data, orients to your squad state, decides transfers/captaincy/chips with
-              explainable rationales, and acts by publishing a weekly plan.
-            </p>
-            <p className="text-muted">
-              The public agentic site at <a href="/agent" className="text-accent hover:underline">/agent</a>
-              declares a conforming agent-network.json descriptor and serves the latest plan via the Worker API.
-            </p>
-          </div>
-        </Card>
-
-        <Card>
-          <h3 className="text-lg font-display font-bold text-ink mb-4 flex items-center gap-2">
-            <Activity size={20} className="text-accent" />
-            System Status
-          </h3>
-          <div className="space-y-4">
-            <div className="flex items-center justify-between py-2 border-b border-border/50 last:border-0">
-              <span className="text-sm text-muted">Worker API</span>
-              <span className="text-xs font-medium">
-                {systemHealth === 'ok' ? 'Online' : 'Offline'}
-              </span>
-            </div>
-            <div className="flex items-center justify-between py-2 border-b border-border/50 last:border-0">
-              <span className="text-sm text-muted">CBC Solver</span>
-              <span className="text-xs font-medium text-muted">Available (agent-side)</span>
-            </div>
-            <div className="flex items-center justify-between py-2 border-b border-border/50 last:border-0">
-              <span className="text-sm text-muted">ML Models</span>
-              <span className="text-xs font-medium text-muted">Available (agent-side)</span>
-            </div>
-          </div>
-        </Card>
-      </div>
-
-      <Card className="mb-8">
-        <h3 className="text-lg font-display font-bold text-ink mb-4 flex items-center gap-2">
-          <Bot size={20} className="text-accent" />
-          Look Up an Entry
-        </h3>
-        <p className="text-sm text-muted mb-4">
-          View a public FPL entry's squad, bank, and free transfers via the Worker's
-          <code className="text-xs bg-slate-light px-1.5 rounded">/api/entry/&lt;id&gt;</code> proxy.
-        </p>
-        <div className="flex flex-col sm:flex-row gap-3 max-w-sm">
-          <input
-            id="entry-id"
-            type="number"
-            placeholder="Entry ID (e.g. 123456)"
-            className="flex-1 px-3 py-2 border border-border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-accent"
-          />
-          <button className="btn-primary px-4">
-            Go
-          </button>
-          <p className="text-xs text-muted mt-2">
-            Uses the Worker's public /api/entry/{id} proxy — no authentication needed.
-          </p>
-        </div>
-      </Card>
     </div>
   );
 }
