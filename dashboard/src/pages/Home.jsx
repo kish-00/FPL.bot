@@ -398,7 +398,7 @@ export function HomePage() {
         </h3>
         <p className="text-sm text-muted mb-4">
           View a public FPL entry's squad, bank, and free transfers via the Worker's
-          <code className="text-xs bg-slate-light px-1.5 rounded">/api/entry/{id}</code> proxy.
+          <code className="text-xs bg-slate-light px-1.5 rounded">{'/api/entry/{id}'}</code> proxy.
         </p>
         <div className="flex flex-col sm:flex-row gap-3 max-w-sm">
           <input
