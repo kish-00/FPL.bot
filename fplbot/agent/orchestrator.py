@@ -178,14 +178,20 @@ class Orchestrator:
 
         players = fetch_players(client=self.client)
         # Placeholder squad: a valid optimal 15-man squad from the solver
-        # (used when no authenticated session is available).
+        # (used when no authenticated session is available). If the solver
+        # fails we do NOT silently substitute a phantom squad the user
+        # doesn't own (issue #27) — we use an empty squad and let the plan
+        # state the limitation.
+        placeholder: list[Player] = []
         try:
             from fplbot.optimize.single_period import solve_single_period
 
             placeholder_result = solve_single_period(players=players, budget=100.0, use_ml=False)
             placeholder = list(placeholder_result.squad)
-        except Exception:
-            placeholder = sorted(players, key=lambda p: p.ep_next, reverse=True)[:15]
+        except Exception as exc:
+            logger.warning(
+                "Solver failed to build placeholder squad: %s — using empty placeholder", exc
+            )
 
         # Build the squad: if an authenticated session is available, use the
         # user's actual picks from /my-team/; otherwise fall back to the
@@ -311,9 +317,9 @@ class Orchestrator:
             from fplbot.agent.transfer_agent import buy_candidates, sell_candidates
 
             squad_ids = {p.id for p in squad}
-            sells = sell_candidates(squad, summaries, matrix)
+            sells = sell_candidates(squad, summaries, matrix, gameweek=gameweek)
             market = [p for p in all_players if p.id not in squad_ids]
-            buys = buy_candidates(market, squad, summaries, matrix, bank)
+            buys = buy_candidates(market, squad, summaries, matrix, bank, gameweek=gameweek)
             transfer_decision = plan_transfers(
                 squad=squad,
                 bank=bank,

@@ -144,14 +144,18 @@ def build_player_features(
 
 
 def get_feature_columns() -> list[str]:
-    """Return the list of feature column names used by the ML models."""
+    """Return the list of feature column names used by the ML models.
+
+    ``ep_next`` and ``ep_this`` are deliberately EXCLUDED: they are FPL's own
+    expected-points estimates and including them as features while training
+    against ``ep_next`` as the target would be target leakage (the model
+    would simply learn to echo its input).
+    """
     return [
         "price",
         "form",
         "points_per_game",
         "ict_index",
-        "ep_next",
-        "ep_this",
         "minutes",
         "goals_scored",
         "assists",

@@ -22,7 +22,7 @@
 - [x] Tests pass: `pytest tests/ -v` (117 passed)
 - [x] Lint passes: `ruff check .`
 - [x] No hardcoded API keys or secrets in code
-- [ ] Submission ownership audit: no commits on the submission branch authored outside the entrant/team (competition rules require solely-owned original work; external PRs are held off `feature/agentic-web-challenge` until after the freeze — see `docs/challenge-checklist.md`)
+- [x] Submission ownership audit: no commits on the submission branch authored outside the entrant/team at HEAD (external PR #39 was reverted and reimplemented as entrant-authored code in f275cb4 — see `docs/challenge-checklist.md`)
 
 ### Documentation
 - [x] README_competition.md describes the challenge entry

@@ -44,10 +44,65 @@ def _squad_predicted_points(squad: list[Player]) -> float:
     return round(sum(p.ep_next if p.ep_next > 0 else p.form for p in squad), 2)
 
 
-def _best_fifteen_points(players: list[Player]) -> float:
-    """Predicted points of the best 15 (Free Hit can pick any 15)."""
-    top15 = sorted(players, key=lambda p: p.ep_next if p.ep_next > 0 else p.form, reverse=True)[:15]
-    return _squad_predicted_points(top15)
+def _best_fifteen_points_within_budget(players: list[Player], budget: float) -> float:
+    """Predicted points of the best legal 15-man squad within ``budget``.
+
+    Free Hit lets you pick any 15 players, but they must still fit within the
+    team's budget (bank + current squad value). Without a budget cap the
+    evaluator would pick an illegal ~£130m squad (issue #28).
+
+    Uses a greedy value-based selection with position caps; falls back to the
+    top 15 by predicted points if no legal squad fits.
+    """
+    from collections import defaultdict
+
+    # Position caps for a valid 15-man squad.
+    pos_caps = {1: 2, 2: 5, 3: 5, 4: 3}
+
+    # Sort by predicted-points-per-million (value) for greedy selection.
+    scored = []
+    for p in players:
+        pp = p.ep_next if p.ep_next > 0 else p.form
+        value = pp / p.price if p.price > 0 else 0.0
+        scored.append((value, pp, p))
+
+    scored.sort(key=lambda x: x[0], reverse=True)
+
+    chosen: list[Player] = []
+    pos_count: dict[int, int] = defaultdict(int)
+    total_cost = 0.0
+
+    for _, _pp, p in scored:
+        if len(chosen) >= 15:
+            break
+        etype = p.element_type
+        if pos_count.get(etype, 0) >= pos_caps.get(etype, 0):
+            continue
+        if total_cost + p.price > budget + 0.01:
+            continue
+        chosen.append(p)
+        pos_count[etype] += 1
+        total_cost += p.price
+
+    if len(chosen) < 15:
+        # Greedy failed to fill a legal squad; fall back to cheapest 15 that
+        # at least respects position caps, sorted by predicted points.
+        chosen = []
+        pos_count = defaultdict(int)
+        total_cost = 0.0
+        for p in sorted(players, key=lambda x: x.price):
+            if len(chosen) >= 15:
+                break
+            etype = p.element_type
+            if pos_count.get(etype, 0) >= pos_caps.get(etype, 0):
+                continue
+            if total_cost + p.price > budget + 0.01:
+                continue
+            chosen.append(p)
+            pos_count[etype] += 1
+            total_cost += p.price
+
+    return _squad_predicted_points(chosen)
 
 
 def evaluate(
@@ -85,7 +140,8 @@ def evaluate(
             reason_parts: list[str] = []
 
             if chip == "Free Hit" and sig.is_blank:
-                fh_points = _best_fifteen_points(market)
+                fh_budget = bank + sum(p.price for p in squad)
+                fh_points = _best_fifteen_points_within_budget(market, fh_budget)
                 uplift = fh_points - baseline
                 scenario_value = baseline + uplift
                 reason_parts.append(f"blank gameweek GW{gw}; free hit uplift +{uplift} EP")

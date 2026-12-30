@@ -93,10 +93,15 @@ def _availability(p: Player) -> float:
 
 
 def _fixture_outlook(
-    matrix: FixtureMatrix, team_id: int, lookahead: int = 3
+    matrix: FixtureMatrix, team_id: int, lookahead: int = 3, gameweek: int | None = None
 ) -> tuple[float, float | None]:
-    """(inverted FDR 0..1 easy=1, raw avg FDR or None)."""
-    avg = matrix.difficulty_window(team_id, lookahead)
+    """(inverted FDR 0..1 easy=1, raw avg FDR or None).
+
+    The difficulty window is anchored at ``gameweek`` (the current/next
+    gameweek) so that upcoming fixtures are cited from the right point in
+    the season, not from GW1 (issue #24).
+    """
+    avg = matrix.difficulty_window(team_id, lookahead, start_gw=gameweek)
     if avg is None:
         return 0.0, None
     inverted = 1.0 - (avg - 1.0) / 4.0
@@ -133,8 +138,13 @@ def sell_candidates(
     matrix: FixtureMatrix,
     weights: dict | None = None,
     top_n: int = 5,
+    gameweek: int | None = None,
 ) -> list[Candidate]:
-    """Rank squad players by sell score (higher = more likely to sell)."""
+    """Rank squad players by sell score (higher = more likely to sell).
+
+    ``gameweek`` anchors the fixture-difficulty window at the current/next
+    gameweek so upcoming FDR isn't cited from GW1 (issue #24).
+    """
     if weights is None:
         weights = _load_weights()
     sell_w = weights.get("sell", {})
@@ -148,7 +158,7 @@ def sell_candidates(
     # surface as forced-move candidates rather than being silently deleted.
     scored: list[Candidate] = []
     for p in squad:
-        fi, avg_fdr = _fixture_outlook(matrix, p.team_id)
+        fi, avg_fdr = _fixture_outlook(matrix, p.team_id, gameweek=gameweek)
         mins = _minutes_security(p)
         base_score = (
             sell_w.get("form", 0.4) * (1.0 - forms.get(p.id, 0.0))
@@ -188,11 +198,15 @@ def buy_candidates(
     bank: float,
     weights: dict | None = None,
     top_n: int = 5,
+    gameweek: int | None = None,
 ) -> list[Candidate]:
     """Rank market players by buy score (higher = more likely to buy).
 
     Pre-filters by affordability: price <= bank + max sell value in squad.
     Also filters out players who are not available (injured, doubtful, etc.).
+
+    ``gameweek`` anchors the fixture-difficulty window at the current/next
+    gameweek so upcoming FDR isn't cited from GW1 (issue #24).
     """
     if weights is None:
         weights = _load_weights()
@@ -211,7 +225,7 @@ def buy_candidates(
 
     scored: list[Candidate] = []
     for p in available_market:
-        fi, avg_fdr = _fixture_outlook(matrix, p.team_id)
+        fi, avg_fdr = _fixture_outlook(matrix, p.team_id, gameweek=gameweek)
         mins = _minutes_security(p)
         value = p.form / p.price if p.price > 0 else 0.0
         score = (

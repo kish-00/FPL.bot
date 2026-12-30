@@ -84,20 +84,27 @@ class FixtureMatrix:
             return None
         return sum(f.difficulty for f in fixtures) // len(fixtures)
 
-    def difficulty_window(self, team_id: int, k: int) -> float | None:
-        """Average FDR over the next k gameweeks (sorted ascending).
+    def difficulty_window(self, team_id: int, k: int, start_gw: int | None = None) -> float | None:
+        """Average FDR over the next k gameweeks, anchored at ``start_gw``.
+
+        If ``start_gw`` is None, the window starts from the current/next
+        gameweek that has fixture data for this team (not from GW1, which
+        would cite historical August fixtures in December).
 
         Returns None if no fixture data exists in the window.
         """
         if k <= 0:
             return None
         gw_sorted = sorted(self._all_gameweeks)
-        # Start from the earliest gameweek that has data for this team,
-        # otherwise from the first gameweek overall.
-        start_idx = 0
-        team_gws = sorted(self._team_gameweeks.get(team_id, []))
-        if team_gws:
-            start_idx = gw_sorted.index(team_gws[0]) if team_gws[0] in gw_sorted else 0
+        if not gw_sorted:
+            return None
+        # Determine the starting index: anchor at start_gw if provided,
+        # otherwise at the team's first upcoming gameweek (>= start_gw if given).
+        if start_gw is not None and start_gw in gw_sorted:
+            start_idx = gw_sorted.index(start_gw)
+        else:
+            team_gws = sorted(g for g in self._team_gameweeks.get(team_id, []) if g in gw_sorted)
+            start_idx = gw_sorted.index(team_gws[0]) if team_gws else 0
         window_gws = gw_sorted[start_idx : start_idx + k]
         values = [
             self.difficulty(team_id, gw)
