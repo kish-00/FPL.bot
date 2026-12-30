@@ -75,3 +75,8 @@ scripts/*.png
 screenshots/
 # Personal competition plan document — not part of competition submission
 FPL_bot_Agentic_Web_Challenge_21_Day_Plan.md
+
+.dev.vars*
+!.dev.vars.example
+!.env.example
+.cloudflare/

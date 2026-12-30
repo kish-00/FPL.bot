@@ -32,8 +32,8 @@
 - [x] .env.example present (no real secrets)
 
 ### Deployment
-- [x] Cloudflare Worker configured (wrangler.jsonc)
-- [ ] `npx wrangler deploy` runs successfully (optional) — blocked: no CLOUDFLARE_API_TOKEN in this env
+- [x] Cloudflare Worker configured (wrangler.jsonc → cloudflare.config.ts)
+- [x] `wrangler deploy` runs successfully — Worker `fplbot-data-pipeline` deployed at https://fplbot-data-pipeline.fpl-bot.workers.dev; Pages `fplbot-dashboard` deployed at https://fplbot-dashboard.fpl-bot.workers.dev
 - [x] KV namespace configured if using Worker caching
 - [x] Local script runs without Cloudflare dependency
 
