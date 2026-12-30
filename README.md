@@ -14,6 +14,7 @@
 | **Agent Site** | https://fplbot-dashboard.fpl-bot.workers.dev/agent | ✅ Live |
 | **Agent Descriptor** | https://fplbot-dashboard.fpl-bot.workers.dev/agent-network.json | ✅ Live |
 | **Worker API** | https://fplbot-data-pipeline.fpl-bot.workers.dev | ✅ Live |
+| **Worker Health** | https://fplbot-data-pipeline.fpl-bot.workers.dev/api/health | ✅ Live |
 
 
 ## 🎯 Project summary
