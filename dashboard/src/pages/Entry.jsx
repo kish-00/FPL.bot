@@ -21,10 +21,7 @@ export function EntryPage() {
 
     let cancelled = false;
     Promise.all([
-      fetch(`/api/entry/${entryId}`).then((r) => {
-        if (!r.ok) throw new Error('Entry not found');
-        return r.json();
-      }),
+      api.entry(entryId).then((entryData) => entryData),
       api.bootstrap().then((b) => (b.elements || []).map((e) => ({ id: e.id, web_name: e.web_name }))),
     ])
       .then(([entryData, playerList]) => {

@@ -303,3 +303,56 @@ def test_multi_gw_keeps_unavailable_current_squad_players() -> None:
     for plan in result.horizon:
         assert len(plan.squad) == 15
         assert len(plan.starting_11) == 11
+
+
+def test_multi_gw_free_transfer_cap_never_exceeds_two() -> None:
+    """FTs available per GW must never exceed 2 (1 free + max 1 carryover).
+
+    Regression test: the ft_rem binary encoding previously allowed
+    ft_rem_1=1 AND ft_rem_2=1 simultaneously (weighted value 3) because the
+    cap was ``ft_rem_1 + ft_rem_2 <= 2`` instead of the weighted
+    ``ft_rem_1 + 2*ft_rem_2 <= 2``. That let the solver carry a phantom value
+    of 3 FTs into the next GW and make 3+ free transfers per GW.
+
+    With horizon=1, GW1 starts with exactly 1 free transfer. Forcing 3
+    transfers at GW1 means 1 free + 2 hits = 8 hit points charged.
+    If the FT cap is broken, the solver may charge fewer hits than it should.
+    """
+    players = _make_players(n_per_pos=10)
+    current_squad = _make_valid_squad(players)
+
+    # Make 3 current-squad MIDs terrible so the solver wants them all out at GW1.
+    squad_mids = [p for p in current_squad if p.position == "MID"][:3]
+    for p in squad_mids:
+        p.ep_next = 0.1
+
+    # 3 great replacement MIDs at the same prices.
+    squad_ids = {p.id for p in current_squad}
+    available_mids = [p for p in players if p.id not in squad_ids and p.position == "MID"][:3]
+    for p, replacement in zip(squad_mids, available_mids):
+        replacement.ep_next = 10.0
+        replacement.price = p.price
+        replacement.now_cost = int(replacement.price * 10)
+
+    result = solve_multi_gameweek(
+        horizon=1,
+        budget=100.0,
+        current_squad=current_squad,
+        players=players,
+        available_chips=[],
+        solver_time_limit=60,
+        max_pool=50,
+    )
+
+    gw1 = result.horizon[0]
+    # With horizon=1, transfers_in is computed from prev_squad_ids (empty at GW1),
+    # so we assert on hit_count instead: GW1 starts with 1 free transfer,
+    # 3 transfers means 2 hits = 8 points.
+    assert gw1.hit_count == 2, (
+        f"Expected exactly 2 hits (1 free FT + 2 hits at GW1) but got "
+        f"{gw1.hit_count} hits. FT cap may be allowing extra free transfers."
+    )
+    assert result.total_transfer_cost_points == 8, (
+        f"Expected exactly 8 hit points (2 hits x 4) but got "
+        f"{result.total_transfer_cost_points}. Hit cost may be miscomputed."
+    )

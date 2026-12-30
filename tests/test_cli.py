@@ -58,7 +58,7 @@ def test_fetch_real_squad_resolves_picks(tmp_path: Path) -> None:
     )
     players = [_make_player(i, f"Player{i}", "MID", 5.0) for i in range(1, 12)]
     with _patch_requests_get(resp):
-        squad = _fetch_real_squad(42, players, gameweek=1)
+        squad, _ = _fetch_real_squad(42, players, gameweek=1)
     assert len(squad) == 11
     assert [p.web_name for p in squad] == [f"Player{i}" for i in range(1, 12)]
 

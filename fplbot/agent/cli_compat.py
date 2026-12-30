@@ -173,12 +173,16 @@ def optimize_chip_timing(
     fixture_difficulty_matrix: dict[int, dict[int, int]] | None = None,
     available_chips: list[str] | None = None,
     gameweeks_remaining: int = 38,
+    current_gw: int = 1,
 ) -> dict[str, Any]:
     """Determine optimal chip usage timing.
 
     Same signature and scoring as the old ``fplbot.agents.chip_agent.optimize_chip_timing``.
     Uses the provided fixture-difficulty matrix directly (no network calls),
     so it is safe to call from unit tests with synthetic data.
+
+    Only gameweeks at or after ``current_gw`` are considered — chips cannot be
+    played in past gameweeks.
     """
     if available_chips is None:
         available_chips = ["Wildcard", "Free Hit", "Bench Boost", "Triple Captain"]
@@ -199,10 +203,10 @@ def optimize_chip_timing(
             fixture_difficulty_matrix[gw][fx.team_h] = fx.difficulty_h or 3
             fixture_difficulty_matrix[gw][fx.team_a] = fx.difficulty_a or 3
 
-    # Only weeks that actually carry fixture difficulties are rankable.
-    # Empty weeks (no difficulty data) must be ignored, not scored (issue #8).
+    # Only weeks at or after the current gameweek are rankable. Chips cannot
+    # be played in past gameweeks (issue: chips recommending GW1 in December).
     populated: dict[int, dict[int, int]] = {}
-    for gw in range(1, gameweeks_remaining + 1):
+    for gw in range(current_gw, gameweeks_remaining + 1):
         difficulties = fixture_difficulty_matrix.get(gw)
         if difficulties:
             populated[gw] = difficulties

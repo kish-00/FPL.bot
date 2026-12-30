@@ -104,14 +104,18 @@ def pick_captain(
         is_home = any(f.is_home for f in fx) if fx else False
         opponent_id = fx[0].opponent_id if fx else None
 
+        # Expected points is the primary driver; form adjusts ±50%.
+        # This prevents a low-EP player in great form from outranking a
+        # high-EP player in average form (captaincy by projection, not form).
         form_idx = forms.get(p.id, 0.0) / max_form
+        form_factor = round(0.5 + 0.5 * form_idx, 4)  # 0.50 .. 1.00
         fix_m = _fixture_multiplier(matrix, p.team_id, gameweek, is_home)
         opp_f = _opposition_factor(opponent_id or 0, teams, is_home) if opponent_id else 1.0
-        score = round(form_idx * fix_m * opp_f, 4)
+        score = round(p.ep_next * fix_m * opp_f * form_factor, 4)
 
         rationale = (
-            f"{p.web_name}: form {form_idx:.2f} x fixture {fix_m:.2f} "
-            f"x opposition {opp_f:.2f} = {score:.2f}"
+            f"{p.web_name}: ep {p.ep_next:.1f} x fixture {fix_m:.2f} "
+            f"x opposition {opp_f:.2f} x form {form_factor:.2f} = {score:.2f}"
         )
         scored.append(
             CaptainPick(

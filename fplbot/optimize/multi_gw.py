@@ -67,6 +67,7 @@ class GWPlan:
     vice_captain: Player | None
     transfers_in: list[Player] = field(default_factory=list)
     transfers_out: list[Player] = field(default_factory=list)
+    hit_count: int = 0
     chip: str | None = None
     expected_points: float = 0.0
     total_cost: float = 0.0
@@ -389,10 +390,12 @@ def solve_multi_gameweek(
         n_tin = sum(transfer_in[pid, gw] for pid in pool_ids)
 
         # Free-transfer economics: 1 free transfer per GW, rolling max 2.
+        # ft_rem is encoded as two binaries with weighted value:
+        #   ft_rem_1 + 2*ft_rem_2  (values 0, 1, or 2 — never 3).
         # Free transfers are not charged; hits (transfers beyond available
         # free transfers) cost 4 points each.
         # ft_available[1] = starting_ft; ft_available[gw] = 1 + ft_rem[gw-1]
-        # (carry over + 1 new, capped at 2 by the <= 2 constraint below).
+        # (carry over + 1 new; max 2 is enforced by the cap on ft_rem below).
         # Equality: ft_rem[gw] - hit[gw] == ft_available[gw] - n_tin[gw]
         if i == 0:
             starting_ft = 1
@@ -404,7 +407,7 @@ def solve_multi_gameweek(
         model += (
             ft_rem_1[gw] + 2 * ft_rem_2[gw] - hit[gw] == ft_available - n_tin
         )
-        model += ft_rem_1[gw] + ft_rem_2[gw] <= 2
+        model += ft_rem_1[gw] + 2 * ft_rem_2[gw] <= 2
 
     # ── Objective ───────────────────────────────────────────────────────
 
@@ -487,6 +490,7 @@ def solve_multi_gameweek(
                 "vice_captain": vice_player,
                 "transfers_in": transfers_in,
                 "transfers_out": transfers_out,
+                "hit_count": int(hit[gw].x) if hit[gw].x is not None else 0,
                 "chip": None,
                 "expected_points": gw_xp,
                 "total_cost": round(sum(p.price for p in squad_players), 1),
@@ -503,7 +507,7 @@ def solve_multi_gameweek(
 
     plans, chips_used, total_xp = _apply_chips(base_plans, ep_map, pool_lookup, available_chips)
 
-    total_transfer_cost = sum(4 * len(p.transfers_in) for p in plans)
+    total_transfer_cost = sum(4 * p["hit_count"] for p in base_plans)
 
     return MultiGWResult(
         horizon=plans,
@@ -589,6 +593,7 @@ def _apply_chips(
             vice_captain=plan["vice_captain"],
             transfers_in=plan["transfers_in"],
             transfers_out=plan["transfers_out"],
+            hit_count=plan["hit_count"],
             chip=plan["chip"],
             expected_points=round(plan["expected_points"], 2),
             total_cost=plan["total_cost"],

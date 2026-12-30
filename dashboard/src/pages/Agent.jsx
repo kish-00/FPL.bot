@@ -1,14 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { Card, Skeleton } from '../components/Card';
 import { WORKER_URL } from '../lib/api';
-import { Activity, Bot, ShieldCheck, Clock, Play, RefreshCcw, AlertTriangle } from 'lucide-react';
+import { Activity, Bot, ShieldCheck, AlertTriangle } from 'lucide-react';
 
 const WORKER_PLAN = `${WORKER_URL}/api/plan`;
 
 export function AgentPage() {
   const [descriptor, setDescriptor] = useState(null);
   const [plan, setPlan] = useState(null);
-  const [run, setRun] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
@@ -41,28 +40,6 @@ export function AgentPage() {
       cancelled = true;
     };
   }, []);
-
-  const handleRun = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const resp = await fetch(`${WORKER_URL}/api/run`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ source: 'agent-interface' }),
-      });
-      const data = await resp.json();
-      if (data.ok) {
-        setRun({ id: data.runId, status: data.status });
-      } else {
-        setError(data.error || 'Run request failed');
-      }
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const agents = descriptor?.agents || [];
   const manager = agents.find((a) => a.type === 'manager');
@@ -188,31 +165,7 @@ export function AgentPage() {
               Served from Worker API ({WORKER_PLAN})
             </p>
           </div>
-          <button
-            onClick={handleRun}
-            disabled={loading}
-            className="btn-primary"
-          >
-            {loading ? (
-              <>
-                <RefreshCcw size={16} className="animate-spin mr-2" />
-                Queuing…
-              </>
-            ) : (
-              <>
-                <Play size={16} className="mr-2" />
-                Queue a plan run
-              </>
-            )}
-          </button>
         </div>
-        {run && (
-          <div className="mb-4 p-3 rounded-xl bg-blue-50 border border-blue-100 text-blue-800 text-sm">
-            Run <code className="font-mono">{run.id}</code> — queued (status: {run.status}). The
-            scheduled agent publishes a fresh plan ahead of each deadline; refresh to see the latest
-            plan.
-          </div>
-        )}
         {plan ? (
           <>
             {plan.stale || plan.session_available === false ? (
@@ -234,7 +187,7 @@ export function AgentPage() {
             <div>{planSummary(plan)}</div>
           </>
         ) : (
-          <p className="text-muted">No plan published yet. Trigger a run or publish one via the local engine.</p>
+          <p className="text-muted">No plan published yet. Publish one via the local engine.</p>
         )}
       </Card>
     </div>
