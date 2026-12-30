@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Card, Skeleton } from '../components/Card';
 import { api } from '../lib/api';
 import {
@@ -415,8 +416,7 @@ export function HomePage() {
             Go
           </button>
           <p className="text-xs text-muted mt-2">
-            Requires an authenticated session to return squad data; otherwise the proxy reports
-            the FPL auth status.
+            Uses the Worker's public /api/entry/{id} proxy — no authentication needed.
           </p>
         </div>
       </Card>

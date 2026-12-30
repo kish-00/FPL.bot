@@ -2,16 +2,18 @@ import React, { useState, useEffect } from 'react';
 import { Card } from '../components/Card';
 import { api } from '../lib/api';
 import { formatPrice, formatPoints, positionColor, positionShort } from '../lib/utils';
-import { Loader, ArrowRight, TrendingUp } from 'lucide-react';
+import { Loader, ArrowRight, TrendingUp, Bot } from 'lucide-react';
 
 export function TransfersPage() {
   const [players, setPlayers] = useState([]);
+  const [entry, setEntry] = useState(null);
+  const [entryId, setEntryId] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [entryLoading, setEntryLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [horizon, setHorizon] = useState(3);
-  const [useMl, setUseMl] = useState(false);
   const [result, setResult] = useState(null);
 
+  // ── Load all players once (2MB bootstrap) ─────────────────────────
   useEffect(() => {
     api.players()
       .then((data) => {
@@ -19,42 +21,59 @@ export function TransfersPage() {
         setLoading(false);
       })
       .catch((err) => {
-        setError('Failed to load players.');
+        setError('Failed to load player data.');
         setLoading(false);
       });
   }, []);
 
+  // ── Resolve entry ID: URL param ?entry= or localStorage (set by Entry page) ──
+  useEffect(() => {
+    const stored = typeof window !== 'undefined'
+      ? window.localStorage.getItem('fplbot:lastEntryId')
+      : null;
+    const urlParams = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
+    const fromUrl = urlParams.get('entry');
+    const id = fromUrl ? parseInt(fromUrl, 10) : stored ? parseInt(stored, 10) : null;
+    if (id) setEntryId(id);
+  }, []);
+
+  // ── Fetch the real squad for the entry (public endpoint, no auth) ──
+  useEffect(() => {
+    if (!entryId) return;
+    setEntryLoading(true);
+    fetch(`${api.workerUrl}/api/entry/${entryId}`)
+      .then((r) => {
+        if (!r.ok) throw new Error(`Entry ${entryId} not found`);
+        return r.json();
+      })
+      .then((data) => {
+        setEntry(data);
+        setEntryLoading(false);
+      })
+      .catch((err) => {
+        setError(err.message);
+        setEntryLoading(false);
+      });
+  }, [entryId]);
+
+  const squadIds = entry?.picks?.map((p) => p.element) || [];
+  const squadPlayers = players.filter((p) => squadIds.includes(p.id));
+
   const handleOptimize = async () => {
+    if (!entryId) {
+      setError('Look up an entry first (Home → Look Up an Entry).');
+      return;
+    }
     setLoading(true);
     try {
-      // Call the Worker API - the Worker doesn't have a transfers endpoint yet,
-      // so we use the bootstrap data and compute client-side
-      const response = await fetch(`${api.workerUrl}/api/bootstrap`);
-      const bootstrap = await response.json();
-      
-      // Build a diverse placeholder squad (top players by ep_next, max 3 per team)
-      // instead of bootstrap.elements.slice(0, 15) which is all Arsenal (team 1).
-      const allPlayers = bootstrap.elements;
-      const squad = [];
-      const teamCounts = {};
-      for (const p of allPlayers.sort((a, b) => (b.ep_next || 0) - (a.ep_next || 0))) {
-        if (squad.length >= 15) break;
-        const t = p.team || 1;
-        if ((teamCounts[t] || 0) < 3) {
-          squad.push(p);
-          teamCounts[t] = (teamCounts[t] || 0) + 1;
-        }
-      }
-
-      // Simple transfer recommendation: find upgrades within budget
+      // Build transfer recommendations from the real squad using already-loaded
+      // player data — no second bootstrap fetch.
       const recommendations = [];
-      
-      for (const out of squad) {
-        const samePos = allPlayers.filter(
-          p => p.element_type === out.element_type && p.id !== out.id
+      for (const out of squadPlayers) {
+        const samePos = players.filter(
+          (p) => p.element_type === out.element_type && p.id !== out.id && !squadIds.includes(p.id)
         );
         samePos.sort((a, b) => (b.ep_next || 0) - (a.ep_next || 0));
-        
         const bestIn = samePos[0];
         if (bestIn && (bestIn.ep_next || 0) > (out.ep_next || 0) + 0.5) {
           recommendations.push({
@@ -65,15 +84,81 @@ export function TransfersPage() {
           });
         }
       }
-      
       recommendations.sort((a, b) => b.xp_gain - a.xp_gain);
-      setResult({ recommendations, horizon });
+      setResult({ recommendations, squad: squadPlayers });
       setLoading(false);
     } catch (err) {
-      setError('Transfer optimization failed. Is the Worker API running?');
+      setError('Transfer optimization failed.');
       setLoading(false);
     }
   };
+
+  if (loading) {
+    return (
+      <div className="flex justify-center py-20">
+        <Loader className="w-8 h-8 animate-spin" />
+      </div>
+    );
+  }
+
+  // No entry resolved yet — prompt the user to look one up.
+  if (!entryId) {
+    return (
+      <div className="space-y-6">
+        <div className="flex items-center justify-between">
+          <div>
+            <h1 className="text-3xl font-bold text-slate-900">Transfer Recommender</h1>
+            <p className="text-slate-600 mt-1">
+              Get recommended transfers for your squad with xP analysis
+            </p>
+          </div>
+          <Bot size={24} className="text-accent" />
+        </div>
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-6">
+          <h3 className="text-sm font-bold text-amber-900 mb-2">Look up an entry first</h3>
+          <p className="text-amber-800 text-sm mb-4">
+            Transfer recommendations are personal to your squad. Go to the home page, look up your
+            FPL entry ID, then return here. Your entry ID will be remembered via localStorage.
+          </p>
+          <button
+            onClick={() => {
+              const id = document.getElementById('transfer-entry-id');
+              if (id?.value) {
+                window.localStorage.setItem('fplbot:lastEntryId', id.value);
+                window.location.reload();
+              }
+            }}
+            className="btn-primary px-4 py-2"
+          >
+            Set Entry ID
+          </button>
+          <input
+            id="transfer-entry-id"
+            type="number"
+            placeholder="Entry ID (e.g. 123456)"
+            className="mt-2 px-3 py-2 border border-border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-accent"
+          />
+        </div>
+      </div>
+    );
+  }
+
+  if (entryLoading) {
+    return (
+      <div className="flex justify-center py-20">
+        <Loader className="w-8 h-8 animate-spin" />
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="bg-amber-50 border border-amber-200 rounded-xl p-6">
+        <h3 className="text-sm font-bold text-amber-900 mb-2">Entry not found</h3>
+        <p className="text-amber-800 text-sm">{error}</p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -81,12 +166,12 @@ export function TransfersPage() {
         <div>
           <h1 className="text-3xl font-bold text-slate-900">Transfer Recommender</h1>
           <p className="text-slate-600 mt-1">
-            Get recommended transfers for your squad with xP analysis
+            Real squad for entry #{entryId} — {entry.player_name}
           </p>
         </div>
         <button
           onClick={handleOptimize}
-          disabled={loading}
+          disabled={loading || !squadPlayers.length}
           className="btn-primary"
         >
           {loading ? (
@@ -102,40 +187,61 @@ export function TransfersPage() {
         </button>
       </div>
 
-      <Card className="grid grid-cols-1 md:grid-cols-3 gap-4 p-6">
-        <div className="flex flex-col gap-2">
-          <label className="text-sm font-medium text-slate-700">Horizon (GW)</label>
-          <select
-            value={horizon}
-            onChange={(e) => setHorizon(parseInt(e.target.value))}
-            className="input-field"
-          >
-            {[1, 2, 3, 4, 5].map((h) => (
-              <option key={h} value={h}>
-                {h} Gameweek{h > 1 ? 's' : ''}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="flex flex-col gap-2">
-          <label className="text-sm font-medium text-slate-700">ML Predictions</label>
-          <button
-            onClick={() => setUseMl((prev) => !prev)}
-            className={`px-3 py-2 rounded-md text-sm font-medium border ${
-              useMl
-                ? 'bg-blue-50 text-blue-600 border-blue-200'
-                : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-50'
-            }`}
-          >
-            {useMl ? 'ON' : 'OFF'}
-          </button>
-        </div>
+      {/* ── Your squad ────────────────────────────────────────────── */}
+      <Card className="p-6">
+        <h3 className="text-lg font-bold text-slate-900 mb-4 flex items-center gap-2">
+          <ArrowRight size={16} className="text-accent" />
+          Your Squad ({squadPlayers.length} players)
+        </h3>
+        {squadPlayers.length > 0 ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50">
+                  <th className="px-4 py-3 text-sm font-semibold text-slate-600">Player</th>
+                  <th className="px-4 py-3 text-sm font-semibold text-slate-600">Position</th>
+                  <th className="px-4 py-3 text-sm font-semibold text-slate-600 text-right">Price</th>
+                  <th className="px-4 py-3 text-sm font-semibold text-slate-600 text-right">Form</th>
+                  <th className="px-4 py-3 text-sm font-semibold text-slate-600 text-right">xP</th>
+                </tr>
+              </thead>
+              <tbody>
+                {squadPlayers.map((p) => (
+                  <tr
+                    key={p.id}
+                    className="border-b border-slate-100 hover:bg-slate-50 transition-colors"
+                  >
+                    <td className="px-4 py-3">
+                      <span className={positionColor(p.position)} className="font-medium">
+                        {p.web_name}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className="text-xs font-medium text-slate-600">
+                        {positionShort(p.position)}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 text-right text-slate-600">
+                      {formatPrice(p.now_cost)}
+                    </td>
+                    <td className="px-4 py-3 text-right text-slate-600">
+                      {formatPoints(p.form)}
+                    </td>
+                    <td className="px-4 py-3 text-right text-slate-600">
+                      {formatPoints(p.ep_next)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="text-slate-500 text-center py-8">No squad data available.</p>
+        )}
       </Card>
 
       {error && (
-        <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">
-          {error}
-        </div>
+        <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">{error}</div>
       )}
 
       {result && (
@@ -166,14 +272,22 @@ export function TransfersPage() {
                   >
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
-                        <span className="text-sm text-red-500 line-through">{rec.player_out.web_name}</span>
-                        <span className="text-xs text-slate-400">{positionShort(rec.player_out.position)}</span>
+                        <span className="text-sm text-red-500 line-through">
+                          {rec.player_out.web_name}
+                        </span>
+                        <span className="text-xs text-slate-400">
+                          {positionShort(rec.player_out.position)}
+                        </span>
                       </div>
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
-                        <span className="text-sm font-medium text-green-600">{rec.player_in.web_name}</span>
-                        <span className="text-xs text-slate-400">{positionShort(rec.player_in.position)}</span>
+                        <span className="text-sm font-medium text-green-600">
+                          {rec.player_in.web_name}
+                        </span>
+                        <span className="text-xs text-slate-400">
+                          {positionShort(rec.player_in.position)}
+                        </span>
                       </div>
                     </td>
                     <td className="px-4 py-3 text-right">

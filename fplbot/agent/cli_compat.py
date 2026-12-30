@@ -22,7 +22,7 @@ from fplbot.agent.fixtures import build_matrix
 from fplbot.agent.transfer_agent import buy_candidates, sell_candidates
 from fplbot.agent.transfer_plan import plan_transfers
 from fplbot.core.models import Player
-from fplbot.data.fetcher import fetch_fixtures, fetch_players
+from fplbot.data.fetcher import FPLClient, fetch_fixtures, fetch_players
 from fplbot.optimize.single_period import solve_single_period
 
 # ── draft_agent (legacy: fplbot.agents.draft_agent) ──────────────────────
@@ -97,7 +97,25 @@ def recommend_transfers(
     squad_ids = {p.id for p in current_squad}
     market = [p for p in players if p.id not in squad_ids]
 
+    # Element summaries for form index. Squad summaries are needed for sell
+    # scoring; market summaries for a shortlist are needed for buy scoring.
+    # Fetching all ~692 summaries would be too slow, so we fetch squad +
+    # top market candidates by form (players not in summaries get form=0.0
+    # and can still rank on fixtures/minutes/value).
     summaries: dict[int, dict] = {}
+    client = FPLClient()
+    for p in current_squad:
+        try:
+            summaries[p.id] = client.get_element_summary(p.id)
+        except Exception:
+            summaries[p.id] = {}
+    market_shortlist = sorted(market, key=lambda p: p.form, reverse=True)[:50]
+    for p in market_shortlist:
+        try:
+            summaries[p.id] = client.get_element_summary(p.id)
+        except Exception:
+            summaries[p.id] = {}
+
     sells = sell_candidates(current_squad, summaries, matrix, gameweek=gameweek)
     buys = buy_candidates(market, current_squad, summaries, matrix, budget, gameweek=gameweek)
 
@@ -176,10 +194,10 @@ def optimize_chip_timing(
                 continue
             if gw not in fixture_difficulty_matrix:
                 fixture_difficulty_matrix[gw] = {}
-            if fx.difficulty_h is not None:
-                fixture_difficulty_matrix[gw][fx.team_h] = fx.difficulty_h
-            if fx.difficulty_a is not None:
-                fixture_difficulty_matrix[gw][fx.team_a] = fx.difficulty_a
+            # FPL API does not return FDR directly; default to 3 (average)
+            # to match FixtureMatrix behaviour (fixtures.py:57-58).
+            fixture_difficulty_matrix[gw][fx.team_h] = fx.difficulty_h or 3
+            fixture_difficulty_matrix[gw][fx.team_a] = fx.difficulty_a or 3
 
     # Only weeks that actually carry fixture difficulties are rankable.
     # Empty weeks (no difficulty data) must be ignored, not scored (issue #8).
@@ -276,6 +294,7 @@ def optimize_chip_timing(
 def recommend_captain(
     gameweek: int,
     all_players: list[Player] | None = None,
+    current_squad: list[Player] | None = None,
     top_n_alternatives: int = 5,
 ) -> dict[str, Any]:
     """Recommend captain and vice-captain for a gameweek.
@@ -283,27 +302,43 @@ def recommend_captain(
     Same signature as the old ``fplbot.agents.captain_agent.recommend_captain``
     but delegates to ``captain_agent.pick_captain`` (correct 2× multiplier,
     not the old 3× bug). Fixes issue #10.
+
+    When ``current_squad`` is supplied (the entry's real picks), those players
+    are used as the captaincy candidate pool and their element summaries are
+    fetched so the form term is real instead of zero. Without a real squad the
+    pool falls back to all players, but the form data is still fetched.
     """
     if all_players is None:
         all_players = fetch_players()
 
+    # Captaincy is personal: rank the entry's own starters when we have them.
+    starters = current_squad if current_squad else all_players
+
     fixtures = fetch_fixtures()
     matrix = build_matrix(fixtures)
 
-    teams: dict[int, dict] = {}
-    for f in fixtures:
-        for tid in (f.team_h, f.team_a):
-            if tid not in teams:
-                teams[tid] = {
-                    "name": "",
-                    "strength_defence_home": 3,
-                    "strength_defence_away": 3,
-                }
-
+    # Element summaries for the starters (form index source). An empty
+    # summaries dict zeroes the form term and makes pick_captain bail out
+    # returning nothing — that was the silent no-op. Fetch real history.
     summaries: dict[int, dict] = {}
+    client = FPLClient()
+    for p in starters:
+        try:
+            summaries[p.id] = client.get_element_summary(p.id)
+        except Exception:
+            summaries[p.id] = {}
+
+    bootstrap = client.get_bootstrap()
+    teams: dict[int, dict] = {}
+    for t in bootstrap.get("teams", []):
+        teams[int(t["id"])] = {
+            "name": t.get("name", ""),
+            "strength_defence_home": int(t.get("strength_defence_home", 3) or 3),
+            "strength_defence_away": int(t.get("strength_defence_away", 3) or 3),
+        }
 
     picks = pick_captain(
-        starters=all_players,
+        starters=starters,
         summaries=summaries,
         matrix=matrix,
         teams=teams,

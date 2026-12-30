@@ -88,6 +88,7 @@ export function SquadPage() {
         position: p.position || positionShort(p.element_type),
         team_name: p.team_name || '',
         price: p.price || (p.now_cost / 10),
+        selling_price: p.selling_price != null ? p.selling_price / 10 : p.price || (p.now_cost / 10),
         ep_next: p.ep_next || 0,
       });
 
@@ -114,18 +115,16 @@ export function SquadPage() {
       });
       setError(
         'Preview uses a greedy heuristic in the browser. For true MILP optimization ' +
-          'with chips and transfers, run: fplbot optimize --horizon ' +
-          horizon +
-          ' --budget ' +
-          budget +
-          (useMl ? ' --use-ml' : ''),
+          'with chips and transfers, run the CLI agent: ' +
+          'fplbot agent plan --entry-id <id> --confirm ' +
+          '(requires FPLBOT_PUBLISH_URL and FPLBOT_API_TOKEN).'
       );
     } catch (err) {
       setError(String(err.message || err));
     } finally {
       setLoading(false);
     }
-  }, [budget, horizon, useMl]);
+  }, [budget, horizon, useMl, chips]);
 
   return (
     <div className="space-y-8">
@@ -133,7 +132,7 @@ export function SquadPage() {
         <div>
           <h1 className="text-3xl font-bold text-slate-900">Squad Optimizer</h1>
           <p className="text-slate-600 mt-1">
-            Build optimal FPL squads using CBC solver and ML predictions
+            Build FPL squads using a greedy heuristic in the browser
           </p>
         </div>
         <button

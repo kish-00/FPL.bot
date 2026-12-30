@@ -150,6 +150,15 @@ def get_feature_columns() -> list[str]:
     expected-points estimates and including them as features while training
     against ``ep_next`` as the target would be target leakage (the model
     would simply learn to echo its input).
+
+    ``value_ep`` is also EXCLUDED: it is computed as ``ep_next / price``,
+    so it directly encodes the XP target.
+
+    ``cost_change_event`` and ``cost_change_start`` are EXCLUDED from the
+    shared feature set: they are the inputs that determine the price-change
+    direction target, so giving them to PriceChangeModel would let it echo
+    its own label. They are not leading indicators of future points either,
+    so dropping them does not hurt XP or Minutes modeling.
     """
     return [
         "price",
@@ -172,8 +181,6 @@ def get_feature_columns() -> list[str]:
         "transfers_in",
         "transfers_out",
         "chance_next_round",
-        "cost_change_event",
-        "cost_change_start",
         "is_available",
         "team_strength",
         "fixture_difficulty",
@@ -182,6 +189,5 @@ def get_feature_columns() -> list[str]:
         "is_mid",
         "is_fwd",
         "value_form",
-        "value_ep",
         "points_per_90",
     ]

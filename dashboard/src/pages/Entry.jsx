@@ -1,29 +1,54 @@
 import React, { useState, useEffect } from 'react';
 import { Card } from '../components/Card';
 import { useParams } from 'react-router-dom';
+import { api } from '../lib/api';
 
 export function EntryPage() {
   const { entryId } = useParams();
   const [entry, setEntry] = useState(null);
+  const [players, setPlayers] = useState([]); // id -> { web_name }
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
   useEffect(() => {
     if (!entryId) return;
-    fetch(`/api/entry/${entryId}`)
-      .then((r) => {
+    // Persist the last viewed entry so it survives reloads / deep links.
+    try {
+      window.localStorage.setItem('fplbot:lastEntryId', String(entryId));
+    } catch {
+      // localStorage unavailable in private mode — non-fatal.
+    }
+
+    let cancelled = false;
+    Promise.all([
+      fetch(`/api/entry/${entryId}`).then((r) => {
         if (!r.ok) throw new Error('Entry not found');
         return r.json();
-      })
-      .then((data) => {
-        setEntry(data);
-        setLoading(false);
+      }),
+      api.bootstrap().then((b) => (b.elements || []).map((e) => ({ id: e.id, web_name: e.web_name }))),
+    ])
+      .then(([entryData, playerList]) => {
+        if (!cancelled) {
+          setEntry(entryData);
+          setPlayers(playerList);
+          setLoading(false);
+        }
       })
       .catch((err) => {
-        setError(err.message);
-        setLoading(false);
+        if (!cancelled) {
+          setError(err.message);
+          setLoading(false);
+        }
       });
+    return () => {
+      cancelled = true;
+    };
   }, [entryId]);
+
+  const playerName = (elementId) => {
+    const p = players.find((pl) => pl.id === elementId);
+    return p ? p.web_name : `Element #${elementId}`;
+  };
 
   if (error) {
     return (
@@ -103,7 +128,10 @@ export function EntryPage() {
                   <thead>
                     <tr className="border-b border-border bg-slate-light">
                       <th className="px-4 py-3 text-sm font-semibold text-muted">
-                        Element ID
+                        Player
+                      </th>
+                      <th className="px-4 py-3 text-sm font-semibold text-muted">
+                        Element
                       </th>
                       <th className="px-4 py-3 text-sm font-semibold text-muted">
                         Position
@@ -116,6 +144,9 @@ export function EntryPage() {
                         key={p.element}
                         className="border-b border-border/50"
                       >
+                        <td className="px-4 py-3 text-slate-600">
+                          {playerName(p.element)}
+                        </td>
                         <td className="px-4 py-3 text-slate-600">
                           {p.element}
                         </td>

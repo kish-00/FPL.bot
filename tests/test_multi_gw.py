@@ -160,25 +160,25 @@ def test_solve_multi_gameweek_with_current_squad() -> None:
 
 
 def test_solve_multi_gameweek_infeasible_current_squad_fallback() -> None:
-    """Test that an invalid current squad falls back to fresh start."""
+    """Test that an invalid current squad fails loudly instead of silently
+    solving a different problem without the user's squad (issue #21)."""
+    import pytest
+
     players = _make_players()
-    # Create an invalid squad (3 GKs, 0 FWDs) - should trigger fallback
+    # Create an invalid squad (3 GKs, 0 FWDs) - should make problem infeasible
     invalid_squad = [p for p in players if p.position == "GK"][:3]
     invalid_squad.extend([p for p in players if p.position == "DEF"][:12])
 
-    result = solve_multi_gameweek(
-        horizon=3,
-        budget=100.0,
-        current_squad=invalid_squad,
-        players=players,
-        available_chips=[],
-        solver_time_limit=30,
-        max_pool=50,
-    )
-
-    # Should still produce valid plans via fallback
-    assert len(result.horizon) == 3
-    assert result.total_expected_points > 0
+    with pytest.raises(RuntimeError):
+        solve_multi_gameweek(
+            horizon=3,
+            budget=100.0,
+            current_squad=invalid_squad,
+            players=players,
+            available_chips=[],
+            solver_time_limit=30,
+            max_pool=50,
+        )
 
 
 def test_solve_multi_gameweek_allows_transfers_at_gw1_with_current_squad() -> None:

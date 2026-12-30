@@ -360,8 +360,10 @@ class Orchestrator:
             transfer_decision=transfer_decision,
             captain_pick=captain,
             chip_decision=chip_decision,
+            chips_remaining=state.get("chips_remaining", []),
         )
         draft.placeholder_squad = state.get("placeholder", False)
+        draft.chips_remaining = state.get("chips_remaining", [])
 
         # --- plan.json (machine-readable) ---
         plan_json = {

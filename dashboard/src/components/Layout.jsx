@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useLocation, Outlet, useNavigate } from 'react-router-dom';
-import { Home, User, Search, TrendingUp, BarChart2, ArrowRight, Bot, Menu, X } from 'lucide-react';
+import { Home, User, Search, BarChart2, ArrowRight, Bot, Menu, X } from 'lucide-react';
 
 const navItems = [
   { path: '/', label: 'Home', icon: Home },
@@ -8,9 +8,7 @@ const navItems = [
   { path: '/squad', label: 'Squad Optimizer', icon: User },
   { path: '/players', label: 'Players', icon: Search },
   { path: '/gameweeks', label: 'Gameweeks', icon: BarChart2 },
-  { path: '/ml', label: 'ML Predictions', icon: TrendingUp },
   { path: '/transfers', label: 'Transfers', icon: ArrowRight },
-  { path: '/draft', label: 'Draft Optimizer', icon: User },
 ];
 
 export function Navbar() {

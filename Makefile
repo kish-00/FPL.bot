@@ -40,6 +40,9 @@ agent-full: ## Run full end-to-end agent workflow
 deploy: ## Deploy Cloudflare Worker
 	npx wrangler deploy
 
+smoke-check: ## Smoke check the deployed dashboard + Worker API
+	$(PYTHON) scripts/smoke_check.py
+
 clean: ## Clean cache and build artifacts
 	rm -rf .cache/ __pycache__/ *.egg-info build/ dist/
 

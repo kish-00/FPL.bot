@@ -230,6 +230,7 @@ class PlanDraft:
     rationale_summary: str = ""
     kind: str = "plan"
     placeholder_squad: bool = False
+    chips_remaining: list[str] = field(default_factory=list)
 
 
 def assemble_weekly_plan(
@@ -237,6 +238,7 @@ def assemble_weekly_plan(
     transfer_decision: object | None = None,
     captain_pick: object | None = None,
     chip_decision: ChipDecision | None = None,
+    chips_remaining: list[str] | None = None,
 ) -> PlanDraft:
     """Assemble a combined weekly plan draft from component decisions."""
     parts = []
@@ -259,4 +261,5 @@ def assemble_weekly_plan(
         captain=captain_pick,
         chip=chip_decision,
         rationale_summary=summary,
+        chips_remaining=chips_remaining or [],
     )

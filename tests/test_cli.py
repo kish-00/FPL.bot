@@ -37,6 +37,7 @@ def _make_player(pid: int, name: str, position: str = "MID", price: float = 5.0)
 
 class _FakeResp:
     def __init__(self, status: int, json_data: dict) -> None:
+        self.status_code = status
         self.status = status
         self._json = json_data
 
@@ -44,72 +45,31 @@ class _FakeResp:
         return self._json
 
 
-class _FakeRequest:
-    def __init__(self, resp: _FakeResp) -> None:
-        self.resp = resp
-
-    def get(self, url: str) -> _FakeResp:
-        self.last_url = url
-        return self.resp
-
-
-class _FakeCtx:
-    def __init__(self, resp: _FakeResp) -> None:
-        self.request = _FakeRequest(resp)
-
-
-class _FakeSessionManager:
-    """Stand-in for SessionManager that returns a fake context."""
-
-    def __init__(
-        self,
-        entry_id: int,
-        storage_state_path: Path | None = None,
-        resp: _FakeResp | None = None,
-    ) -> None:
-        self.entry_id = entry_id
-        self.storage_state_path = storage_state_path
-        self.resp = resp
-        self.closed = False
-
-    def ensure_session(self, headless: bool = True) -> _FakeCtx:
-        if self.resp is None:
-            raise RuntimeError("no response configured")
-        return _FakeCtx(self.resp)
-
-    def close(self) -> None:
-        self.closed = True
-
-
-def _patch_session_manager(resp: _FakeResp):
-    return patch(
-        "fplbot.agent.session_manager.SessionManager",
-        lambda entry_id, storage_state_path=None: _FakeSessionManager(
-            entry_id, storage_state_path, resp=resp
-        ),
-    )
+def _patch_requests_get(resp: _FakeResp):
+    """Patch requests.get to return a fake response (public picks endpoint)."""
+    return patch("fplbot.cli.main.requests.get", lambda url, **kwargs: resp)
 
 
 def test_fetch_real_squad_resolves_picks(tmp_path: Path) -> None:
-    """_fetch_real_squad resolves /my-team/ picks to Player objects."""
+    """_fetch_real_squad resolves public picks endpoint picks to Player objects."""
     resp = _FakeResp(
         200,
         {"picks": [{"element": i} for i in range(1, 12)]},
     )
     players = [_make_player(i, f"Player{i}", "MID", 5.0) for i in range(1, 12)]
-    with _patch_session_manager(resp):
-        squad = _fetch_real_squad(42, players)
+    with _patch_requests_get(resp):
+        squad = _fetch_real_squad(42, players, gameweek=1)
     assert len(squad) == 11
     assert [p.web_name for p in squad] == [f"Player{i}" for i in range(1, 12)]
 
 
 def test_fetch_real_squad_non_200_raises(tmp_path: Path) -> None:
-    """_fetch_real_squad raises on non-200 from /my-team/."""
+    """_fetch_real_squad raises on non-200 from public picks endpoint."""
     resp = _FakeResp(401, {})
     players = [_make_player(1, "One")]
-    with _patch_session_manager(resp):
+    with _patch_requests_get(resp):
         try:
-            _fetch_real_squad(42, players)
+            _fetch_real_squad(42, players, gameweek=1)
             assert False, "expected RuntimeError"
         except RuntimeError:
             pass
@@ -119,23 +79,23 @@ def test_fetch_real_squad_insufficient_picks_raises(tmp_path: Path) -> None:
     """_fetch_real_squad raises when fewer than 11 players resolved."""
     resp = _FakeResp(200, {"picks": [{"element": 1}, {"element": 2}]})
     players = [_make_player(1, "One"), _make_player(2, "Two")]
-    with _patch_session_manager(resp):
+    with _patch_requests_get(resp):
         try:
-            _fetch_real_squad(42, players)
+            _fetch_real_squad(42, players, gameweek=1)
             assert False, "expected RuntimeError"
         except RuntimeError:
             pass
 
 
-def test_squad_for_entry_exits_when_auth_fails() -> None:
+def test_squad_for_entry_exits_when_fetch_fails() -> None:
     """_squad_for_entry calls typer.Exit when the real squad cannot be fetched."""
     import typer
 
     resp = _FakeResp(401, {})
     players = [_make_player(1, "One")]
-    with _patch_session_manager(resp):
+    with _patch_requests_get(resp):
         try:
-            _squad_for_entry(42, players)
+            _squad_for_entry(42, players, gameweek=1)
             assert False, "expected typer.Exit"
         except typer.Exit as exc:
             assert exc.exit_code == 1

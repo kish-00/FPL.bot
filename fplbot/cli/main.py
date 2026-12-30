@@ -74,42 +74,51 @@ def draft(
     console.print(table)
 
 
-def _fetch_real_squad(entry_id: int, all_players: list[Player]) -> list[Player]:
-    """Read picks from /my-team/{entry_id}/ and resolve to Player objects."""
-    from fplbot.agent.session_manager import SessionManager
+def _fetch_real_squad(entry_id: int, all_players: list[Player], gameweek: int) -> list[Player]:
+    """Read picks from the public /entry/{id}/event/{gw}/picks/ endpoint
+    and resolve them to Player objects.
+
+    Requires no authentication cookies, so it works for anonymous visitors
+    (issue #11 — never fabricate a phantom squad).
+    """
+    import requests
 
     base = "https://fantasy.premierleague.com/api"
-    mgr = SessionManager(entry_id=entry_id)
+    url = f"{base}/entry/{entry_id}/event/{gameweek}/picks/"
     try:
-        ctx = mgr.ensure_session(headless=True)
-        resp = ctx.request.get(f"{base}/my-team/{entry_id}/")
-        if resp.status == 200:
-            data = resp.json()
-            picks = data.get("picks") or []
-            picked_ids = {p["element"] for p in picks}
-            player_map = {p.id: p for p in all_players}
-            actual_squad = [player_map[pid] for pid in picked_ids if pid in player_map]
-            if len(actual_squad) >= 11:
-                return actual_squad
-            msg = f"Only {len(actual_squad)} squad players resolved from {len(picked_ids)} picks"
-        else:
-            msg = f"/my-team/{entry_id}/ returned HTTP {resp.status}"
-        raise RuntimeError(msg) from None
-    finally:
-        mgr.close()
+        resp = requests.get(
+            url,
+            headers={"Accept": "application/json", "User-Agent": "fplbot/0.1.0"},
+            timeout=20,
+        )
+        if resp.status_code != 200:
+            raise RuntimeError(
+                f"/entry/{entry_id}/event/{gameweek}/picks/ returned HTTP {resp.status_code}"
+            )
+        data = resp.json()
+        picks = data.get("picks") or []
+        picked_ids = {p["element"] for p in picks}
+        player_map = {p.id: p for p in all_players}
+        actual_squad = [player_map[pid] for pid in picked_ids if pid in player_map]
+        if len(actual_squad) >= 11:
+            return actual_squad
+        msg = f"Only {len(actual_squad)} squad players resolved from {len(picked_ids)} picks"
+        raise RuntimeError(msg)
+    except RuntimeError:
+        raise
+    except Exception as exc:
+        raise RuntimeError(f"Failed to fetch squad for entry {entry_id}: {exc}") from exc
 
 
-def _squad_for_entry(entry_id: int, all_players: list[Player]) -> list[Player]:
-    """Fetch the real entry squad from /my-team/ for the given entry_id.
+def _squad_for_entry(entry_id: int, all_players: list[Player], gameweek: int) -> list[Player]:
+    """Fetch the real entry squad for a gameweek from the public FPL picks endpoint.
 
-    Uses an authenticated SessionManager to read picks from
-    /my-team/{entry_id}/ and resolves them to Player objects.
-
-    Raises typer.Exit if authentication fails or the squad cannot be resolved,
-    so the CLI never recommends transfers for a phantom squad (issue #11).
+    Resolves picks to Player objects. Raises typer.Exit if the squad cannot be
+    resolved, so the CLI never recommends transfers for a phantom squad
+    (issue #11).
     """
     try:
-        return _fetch_real_squad(entry_id, all_players)
+        return _fetch_real_squad(entry_id, all_players, gameweek)
     except Exception as exc:
         console.print(
             f"[red]Could not fetch real squad for entry {entry_id}: {exc}[/red]\n"
@@ -137,7 +146,7 @@ def transfers(
     # entry_id is required above; use the real entry squad. _squad_for_entry
     # exits with a clear message if authentication fails (no phantom squad).
     players = fetch_players()
-    current_squad = _squad_for_entry(entry_id, players)
+    current_squad = _squad_for_entry(entry_id, players, gameweek)
     result = recommend_transfers(
         current_squad=current_squad,
         gameweek=gameweek,
@@ -194,10 +203,17 @@ def captain(
         raise typer.BadParameter("--entry-id is required")
 
     from fplbot.agent.cli_compat import recommend_captain
+    from fplbot.data.fetcher import fetch_players
 
     console.print(f"[bold green]Analyzing captain options for Gameweek {gameweek}...[/bold green]")
 
-    result = recommend_captain(gameweek=gameweek)
+    # entry_id is required above; use the real entry squad so captaincy is
+    # personal to the entry instead of game-wide. _squad_for_entry exits with
+    # a clear message if authentication fails (no phantom squad).
+    players = fetch_players()
+    current_squad = _squad_for_entry(entry_id, players, gameweek)
+
+    result = recommend_captain(gameweek=gameweek, current_squad=current_squad)
 
     cap = result["captain"]
     vc = result["vice_captain"]
@@ -247,7 +263,7 @@ def full(
     from fplbot.data.fetcher import fetch_players
 
     players = fetch_players()
-    current_squad = _squad_for_entry(entry_id, players)
+    current_squad = _squad_for_entry(entry_id, players, gameweek)
     transfer_result = recommend_transfers(
         current_squad=current_squad,
         gameweek=gameweek,
@@ -386,6 +402,7 @@ def plan(
                     "chip": chip_payload,
                     "captain": captain_payload,
                     "transfers": transfers_payload,
+                    "chips_remaining": draft.chips_remaining,
                     "rationale_summary": draft.rationale_summary,
                 },
                 headers=headers,
@@ -448,6 +465,35 @@ def status() -> None:
         console.print(f"  Rationale: {plan.get('rationale_summary', 'n/a')}")
     except Exception:
         console.print("[yellow]No published plan available[/yellow]")
+
+
+@agent_app.command()
+def outcome(
+    gameweek: int = typer.Argument(help="Gameweek number to record outcome for"),
+    actual_captain: str | None = typer.Option(None, "--captain", help="Actual captain player name"),
+    actual_chip: str | None = typer.Option(None, "--chip", help="Actual chip used"),
+    notes: str | None = typer.Option(None, "--notes", help="Free-text notes"),
+) -> None:
+    """Record actual gameweek outcomes for journal tracking (#36/#37).
+
+    Call post-gameweek once actual FPL results are known, so the agent's
+    predictions can be compared against reality ("last week we said X, you got Y").
+    """
+    from fplbot.agent.orchestrator import Orchestrator
+    from fplbot.agent.guardrails import Guardrails
+
+    orch = Orchestrator(guardrails=Guardrails())
+    try:
+        orch.record_outcome(
+            gameweek=gameweek,
+            actual_captain=actual_captain,
+            actual_chip=actual_chip,
+            notes=notes,
+        )
+        console.print(f"[green]Outcome recorded for Gameweek {gameweek}[/green]")
+    except Exception as exc:
+        console.print(f"[red]Failed to record outcome: {exc}[/red]")
+        raise typer.Exit(code=1) from exc
 
 
 if __name__ == "__main__":

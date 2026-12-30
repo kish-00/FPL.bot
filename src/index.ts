@@ -107,15 +107,7 @@ interface PlanData {
   [key: string]: unknown;
 }
 
-interface RunRecord {
-  id: string;
-  status: string;
-  createdAt: number;
-  request: unknown;
-}
-
 const planStorage = new Map<string, PlanData>();
-const runStorage = new Map<string, RunRecord>();
 
 async function getPlan(env: Env): Promise<PlanData | string | null> {
   if (env.FPL_KV) {
@@ -130,23 +122,6 @@ async function setPlan(env: Env, plan: PlanData): Promise<void> {
     return;
   }
   planStorage.set(DEFAULT_PLAN_KEY, plan);
-}
-
-async function getRun(env: Env, runId: string): Promise<RunRecord | string | null> {
-  if (env.FPL_KV) {
-    return env.FPL_KV.get(`run:${runId}`);
-  }
-  return runStorage.get(runId) ?? null;
-}
-
-async function setRun(env: Env, record: RunRecord): Promise<void> {
-  if (env.FPL_KV) {
-    await env.FPL_KV.put(`run:${record.id}`, JSON.stringify(record), {
-      expirationTtl: 86400,
-    });
-    return;
-  }
-  runStorage.set(record.id, record);
 }
 
 // ── Scheduled trigger ──────────────────────────────────────────────────
@@ -205,16 +180,9 @@ export default {
         return handlePostPlan(request, env);
       }
     }
-    const runMatch = path.match(/^\/api\/run\/([^/]+)$/);
-    if (runMatch && request.method === "GET") {
-      return handleGetRun(runMatch[1], env);
-    }
-    if (path === "/api/run" && request.method === "POST") {
-      return handlePostRun(request, env);
-    }
     const entryMatch = path.match(/^\/api\/entry\/([^/]+)$/);
     if (entryMatch && request.method === "GET") {
-      return handleGetEntry(entryMatch[1], env);
+      return handleGetEntry(entryMatch[1], env, url);
     }
 
     return new Response(JSON.stringify({ error: "not found" }), {
@@ -296,54 +264,40 @@ async function handlePriceChanges(env: Env): Promise<Response> {
   const normalized = normalizeElements(current as unknown as Record<string, unknown>);
   const currentElements: unknown[] = normalized;
 
-  const prevRaw = await getCached(env, "price_snapshot");
-  const changes: Array<{
-    id: number;
-    web_name: string;
-    old_cost: number;
-    new_cost: number;
-    change: number;
-  }> = [];
+  // FPL provides cost_change_event / cost_change_start directly (tenths of £1m).
+  // Compute risers/fallers from these fields instead of a snapshot comparison
+  // that self-destructs when caches align (first call has no previous snapshot;
+  // subsequent calls within the bootstrap cache TTL compare identical data).
+  const risers: Array<{ id: number; web_name: string; old_cost: number; new_cost: number; change: number }> = [];
+  const fallers: Array<{ id: number; web_name: string; old_cost: number; new_cost: number; change: number }> = [];
 
-  if (prevRaw) {
-    try {
-      const prev = JSON.parse(prevRaw) as Array<{
-        id: number;
-        now_cost: number;
-        web_name: string;
-      }>;
-      const prevMap = new Map(prev.map((p) => [p.id, p]));
-
-      for (const el of currentElements) {
-        if (typeof el === "object" && el !== null && "now_cost" in el && "id" in el && "web_name" in el) {
-          const prevEl = prevMap.get(el.id);
-          if (prevEl && prevEl.now_cost !== el.now_cost) {
-            changes.push({
-              id: el.id,
-              web_name: el.web_name,
-              old_cost: (prevEl.now_cost || 0) / 10,
-              new_cost: (el.now_cost || 0) / 10,
-              change: ((el.now_cost || 0) - (prevEl.now_cost || 0)) / 10,
-            });
-          }
-        }
-      }
-    } catch {
-      // corrupt previous snapshot, skip
-    }
+  for (const el of currentElements) {
+    if (typeof el !== "object" || el === null) continue;
+    const e = el as Record<string, unknown>;
+    const changeEvent = Number(e.cost_change_event || 0);
+    const changeStart = Number(e.cost_change_start || 0);
+    if (changeEvent === 0 && changeStart === 0) continue;
+    const entry = {
+      id: Number(e.id),
+      web_name: String(e.web_name || "Unknown"),
+      old_cost: (Number(e.now_cost || 0) - changeEvent - changeStart) / 10,
+      new_cost: (Number(e.now_cost || 0)) / 10,
+      change: (changeEvent + changeStart) / 10,
+    };
+    if (changeEvent > 0 || changeStart > 0) risers.push(entry);
+    if (changeEvent < 0 || changeStart < 0) fallers.push(entry);
   }
 
-  const snapshot = currentElements.map((e: any) => ({
-    id: e.id,
-    now_cost: e.now_cost,
-    web_name: e.web_name,
-    position: e.position,
-    team_name: e.team_name,
-    price: e.price,
-  }));
-  await setCached(env, "price_snapshot", JSON.stringify(snapshot), 86400);
+  risers.sort((a, b) => b.change - a.change);
+  fallers.sort((a, b) => a.change - b.change);
 
-  return corsJson({ changes, count: changes.length });
+  return corsJson({
+    risers,
+    fallers,
+    count: risers.length + fallers.length,
+    risers_count: risers.length,
+    fallers_count: fallers.length,
+  });
 }
 
 async function handleXg(env: Env): Promise<Response> {
@@ -430,7 +384,14 @@ async function handlePostPlan(request: Request, env: Env): Promise<Response> {
     return corsJson({ error: "invalid JSON body" }, 400);
   }
   // Validate plan shape (required keys).
-  const requiredPlanKeys = ["gameweek", "transfers", "captain", "chip", "rationale_summary"];
+  const requiredPlanKeys = [
+    "gameweek",
+    "transfers",
+    "captain",
+    "chip",
+    "rationale_summary",
+    "chips_remaining",
+  ];
   let ok = true;
   if (typeof body === "object" && body !== null) {
     const plan = body as Record<string, unknown>;
@@ -457,87 +418,113 @@ async function handlePostPlan(request: Request, env: Env): Promise<Response> {
   return corsJson({ ok: true, stored: true });
 }
 
-async function handlePostRun(request: Request, env: Env): Promise<Response> {
-  // /api/run is a public request trigger (no secret required). The sensitive
-  // publish endpoint (/api/plan) is the one protected by FPLBOT_API_TOKEN.
-  let body: unknown;
+async function handleGetEntry(entryId: string, env: Env, requestUrl: URL): Promise<Response> {
+  // Public proxy for FPL entry endpoints. These require no authentication
+  // cookies (unlike /my-team/{id}/), so the Worker can serve anonymous
+  // visitors. This activates the Entry / personal-advice path for everyone.
+  //   GET /entry/{id}/            -> entry info (player_name, name, ...)
+  //   GET /entry/{id}/history/    -> history (bank, free_transfers, ...)
+  //   GET /entry/{id}/event/{gw}/picks/ -> picks for a gameweek
+  const gwParam = requestUrl.searchParams.get("gw");
+
+  // ── 1. Entry info (public, no auth) ──────────────────────────────
+  let entry: Record<string, unknown>;
   try {
-    body = await request.json();
+    entry = await fetchWithCache<Record<string, unknown>>(
+      env,
+      `entry:${entryId}`,
+      `${FPL_API_BASE}/entry/${entryId}/`,
+      CACHE_TTL
+    );
   } catch {
-    return corsJson({ error: "invalid JSON body" }, 400);
+    return corsJson({ error: `FPL entry ${entryId} not found` }, 404);
   }
-  // Validate run shape (required keys). entryId is optional (run can be
-  // triggered without an entry id).
-  const requiredRunKeys = ["source"];
-  let ok = true;
-  if (typeof body === "object" && body !== null) {
-    const run = body as Record<string, unknown>;
-    for (const key of requiredRunKeys) {
-      if (!(key in run)) {
-        ok = false;
-        break;
+
+  // ── 2. History for bank / free transfers (public, no auth) ───────
+  let bank = 0;
+  let freeTransfers = 1;
+  try {
+    const history = await fetchWithCache<Record<string, unknown>>(
+      env,
+      `entry-history:${entryId}`,
+      `${FPL_API_BASE}/entry/${entryId}/history/`,
+      CACHE_TTL
+    );
+    const current = Array.isArray(history.current) ? history.current : [];
+    const latest = current.length ? current[current.length - 1] : null;
+    if (latest && typeof latest === "object") {
+      bank = Number((latest as Record<string, unknown>).bank ?? 0) / 10;
+      freeTransfers = Number((latest as Record<string, unknown>).free_transfers ?? 1);
+    }
+  } catch {
+    // Non-fatal: fall back to defaults.
+  }
+
+  // ── 3. Gameweek for picks ────────────────────────────────────────
+  // Prefer an explicit ?gw=, then the entry's current gameweek, then the
+  // next upcoming gameweek from bootstrap.
+  let gameweek = gwParam ? parseInt(gwParam, 10) : NaN;
+  if (!(gameweek >= 1)) {
+    const ce = entry.current_event;
+    if (typeof ce === "number" && ce >= 1) {
+      gameweek = ce;
+    } else {
+      try {
+        const bootstrap = await fetchWithCache<Record<string, unknown>>(
+          env,
+          "bootstrap",
+          `${FPL_API_BASE}/bootstrap-static/`,
+          CACHE_TTL
+        );
+        const events = Array.isArray(bootstrap.events) ? bootstrap.events : [];
+        const next = events.find(
+          (gw: unknown) =>
+            typeof gw === "object" && gw !== null && (gw as Record<string, unknown>).is_next
+        );
+        if (next && typeof next === "object") {
+          gameweek = Number((next as Record<string, unknown>).id);
+        }
+      } catch {
+        // ignore; picks will be skipped
       }
     }
-  } else {
-    ok = false;
   }
-  if (!ok) {
-    return corsJson({ error: "invalid run shape" }, 400);
-  }
-  const runId = `run-${Date.now()}`;
-  const record: RunRecord = {
-    id: runId,
-    status: "queued",
-    createdAt: Date.now(),
-    request: body,
-  };
-  await setRun(env, record);
-  return corsJson({ ok: true, runId, status: "queued" }, 202);
-}
 
-async function handleGetRun(runId: string, env: Env): Promise<Response> {
-  const raw = await getRun(env, runId);
-  if (!raw) {
-    return corsJson({ error: "run not found" }, 404);
-  }
-  if (typeof raw === "string") {
+  // ── 4. Picks for the gameweek (public, no auth) ──────────────────
+  const picks: Array<{ element: number; position: number }> = [];
+  if (Number.isFinite(gameweek)) {
     try {
-      return corsJson(JSON.parse(raw));
-    } catch {
-      return corsJson({ error: "stored run is corrupt" }, 500);
-    }
-  }
-  return corsJson(raw);
-}
-
-async function handleGetEntry(entryId: string, env: Env): Promise<Response> {
-  // Public proxy for /my-team/{entry_id}/. Requires FPL authentication cookies
-  // which the Worker does not hold; returns 401 without them. This endpoint
-  // is ready for session-aware proxying once auth cookies are stored in KV.
-  try {
-    const resp = await fetch(`${FPL_API_BASE}/my-team/${entryId}/`, {
-      headers: { Accept: "application/json" },
-    });
-    if (!resp.ok) {
-      return corsJson(
-        { error: `FPL /my-team/ returned ${resp.status}` },
-        resp.status === 401 || resp.status === 403 ? 401 : 502
+      const picksData = await fetchWithCache<Record<string, unknown>>(
+        env,
+        `entry-picks:${entryId}:${gameweek}`,
+        `${FPL_API_BASE}/entry/${entryId}/event/${gameweek}/picks/`,
+        CACHE_TTL
       );
+      const rawPicks = Array.isArray(picksData.picks) ? picksData.picks : [];
+      for (const p of rawPicks) {
+        if (typeof p === "object" && p !== null) {
+          picks.push({
+            element: Number((p as Record<string, unknown>).element) || 0,
+            position: Number((p as Record<string, unknown>).position) || 0,
+          });
+        }
+      }
+    } catch {
+      // Non-fatal: picks unavailable for this GW.
     }
-    const data = await resp.json();
-    const picks = data.picks || [];
-    const entryHistory = data.entry_history || {};
-    return corsJson({
-      entry_id: parseInt(entryId, 10),
-      player_name: data.player_name || "Unknown",
-      squad_size: picks.length,
-      bank: (entryHistory.bank || data.bank || 0) / 10,
-      free_transfers: entryHistory.free_transfers || data.free_transfers || 1,
-      picks: picks.map((p: any) => ({ element: p.element, position: p.position })),
-    });
-  } catch {
-    return corsJson({ error: "failed to fetch entry data" }, 502);
   }
+
+  const firstName = String(entry.player_first_name || "");
+  const lastName = String(entry.player_last_name || "");
+  return corsJson({
+    entry_id: parseInt(entryId, 10),
+    name: entry.name || "Unknown",
+    player_name: (firstName || lastName ? `${firstName} ${lastName}`.trim() : "Unknown"),
+    squad_size: picks.length,
+    bank,
+    free_transfers: freeTransfers,
+    picks,
+  });
 }
 
 // ── Data refresh jobs ──────────────────────────────────────────────────
