@@ -40,7 +40,7 @@
 ### Submission Artifacts
 - [x] GitHub repository public and accessible
 - [ ] Repository URL submitted to Devpost challenge
-- [x] Demo video or screenshots (if required by challenge) — docs/evidence-screenshots/
+- [ ] Demo video or screenshots — 2 screenshots exist (need ≥3 + <2 min narrated video)
 - [ ] Challenge submission form completed on Devpost
 
 ---
