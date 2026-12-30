@@ -43,9 +43,10 @@ deploy: ## Deploy Cloudflare Worker
 clean: ## Clean cache and build artifacts
 	rm -rf .cache/ __pycache__/ *.egg-info build/ dist/
 
-submission-package: ## Create submission package (excludes caches, state, env)
+submission-package: ## Create submission package (excludes caches, state, env, node_modules, dist)
 	@echo "Creating submission package..."
 	@mkdir -p submission
-	@zip -r submission/fpl-bot-agent.zip fplbot/ docs/ wrangler.jsonc dashboard/ README.md README_competition.md pyproject.toml Makefile tests/ \
-		-x '*/__pycache__/*' -x '*.pyc' -x '*.env' -x 'storage_state.json' -x '.cache/*' -x 'node_modules/*' -x 'dashboard/dist/*' -x '.git/*' -x '.venv/*'
+	@rm -f submission/fpl-bot-agent.zip
+	@zip -r submission/fpl-bot-agent.zip fplbot/ docs/ wrangler.jsonc dashboard/ README.md README_competition.md pyproject.toml Makefile tests/ agent-network.json \
+		-x '*__pycache__*' -x '*.pyc' -x '*.pyo' -x '.env' -x '.env.*' -x 'storage_state.json' -x '.cache/*' -x '*/node_modules/*' -x 'dashboard/node_modules/*' -x 'dashboard/dist/*' -x '.git/*' -x '.venv/*' -x 'worker-configuration.d.ts' -x '.wrangler/*'
 	@echo "Package created at submission/fpl-bot-agent.zip"
