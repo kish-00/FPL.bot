@@ -387,6 +387,39 @@ export function HomePage() {
           </div>
         </Card>
       </div>
+
+      {/* ── Look up an FPL entry ── */}
+      <Card className="mb-8">
+        <h3 className="text-lg font-display font-bold text-ink mb-4 flex items-center gap-2">
+          <Bot size={20} className="text-accent" />
+          Look Up an Entry
+        </h3>
+        <p className="text-sm text-muted mb-4">
+          View a public FPL entry's squad, bank, and free transfers via the Worker's
+          <code className="text-xs bg-slate-light px-1.5 rounded">/api/entry/{id}</code> proxy.
+        </p>
+        <div className="flex flex-col sm:flex-row gap-3 max-w-sm">
+          <input
+            id="entry-id"
+            type="number"
+            placeholder="Entry ID (e.g. 123456)"
+            className="flex-1 px-3 py-2 border border-border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-accent"
+          />
+          <button
+            onClick={() => {
+              const id = document.getElementById('entry-id');
+              if (id?.value) navigate(`/entry/${id.value}`);
+            }}
+            className="btn-primary px-4"
+          >
+            Go
+          </button>
+          <p className="text-xs text-muted mt-2">
+            Requires an authenticated session to return squad data; otherwise the proxy reports
+            the FPL auth status.
+          </p>
+        </div>
+      </Card>
     </div>
   );
 }

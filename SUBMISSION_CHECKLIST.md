@@ -17,12 +17,12 @@
 - [x] Full end-to-end workflow executes without errors
 
 ### Code Quality
-- [x] All agent modules import correctly: `fplbot.agents.*`
+- [x] All agent modules import correctly: `fplbot.agent.*`
 - [x] CLI commands work: `fplbot agent draft`, `transfers`, `chips`, `captain`, `full`
-- [x] Tests pass: `pytest tests/ -v` (117 passed)
+- [x] Tests pass: `pytest tests/ -v` (144 passed)
 - [x] Lint passes: `ruff check .`
 - [x] No hardcoded API keys or secrets in code
-- [x] Submission ownership audit: no commits on the submission branch authored outside the entrant/team at HEAD (external PR #39 was reverted and reimplemented as entrant-authored code in f275cb4 — see `docs/challenge-checklist.md`)
+- [~] Submission ownership audit: entrant Kish-00 authors all commits at HEAD; one historical commit (288d56d, MakaBaka, external PR #39) is an ancestor of HEAD but was reverted (d7f22c8) and reimplemented as entrant-authored code (f275cb4). Decide whether to rewrite history to fully remove external authorship before final tag. See `docs/challenge-checklist.md`.
 
 ### Documentation
 - [x] README_competition.md describes the challenge entry

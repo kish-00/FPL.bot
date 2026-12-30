@@ -3,7 +3,7 @@
   "description": "An autonomous Fantasy Premier League (FPL) agent network that observes the live game state, recommends transfers, captaincy and chip timing, explains its reasoning, and exposes itself through a public agentic website. Recommend-first by default: no writes to the FPL account without explicit confirmation.",
   "version": "1.0.0",
   "created": "2026-12-24",
-  "updated": "2027-01-08",
+  "updated": "2026-12-30",
   "spec": "open-agentic-web",
   "network": {
     "id": "fplbot-agent-network",

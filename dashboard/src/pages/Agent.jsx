@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Card, Skeleton } from '../components/Card';
 import { WORKER_URL } from '../lib/api';
-import { Activity, Bot, ShieldCheck, Clock, Play, RefreshCcw } from 'lucide-react';
+import { Activity, Bot, ShieldCheck, Clock, Play, RefreshCcw, AlertTriangle } from 'lucide-react';
 
 const WORKER_PLAN = `${WORKER_URL}/api/plan`;
 
@@ -214,7 +214,25 @@ export function AgentPage() {
           </div>
         )}
         {plan ? (
-          <div>{planSummary(plan)}</div>
+          <>
+            {plan.stale || plan.session_available === false ? (
+              <div className="mb-4 p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-sm flex items-start gap-3">
+                <AlertTriangle size={18} className="mt-0.5" />
+                <div>
+                  <p className="font-medium">Public-data placeholder — not a personalised plan.</p>
+                  <p className="text-xs text-amber-700 mt-1">
+                    No authenticated FPL session is connected, so the Worker serves a public-data
+                    placeholder for GW {plan.gameweek || '—'}{' '}
+                    {plan.stale && `(${plan.current_gameweek != null ? `current GW is ${plan.current_gameweek}` : 'stale'})`.trim()}.
+                    Log in and publish a plan via
+                    <code className="font-mono">fplbot agent plan --entry-id &lt;ID&gt; --confirm</code> to see
+                    recommendations for your real squad.
+                  </p>
+                </div>
+              </div>
+            ) : null}
+            <div>{planSummary(plan)}</div>
+          </>
         ) : (
           <p className="text-muted">No plan published yet. Trigger a run or publish one via the local engine.</p>
         )}

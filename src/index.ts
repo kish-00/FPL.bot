@@ -363,14 +363,56 @@ async function handleGetPlan(env: Env): Promise<Response> {
   if (!raw) {
     return corsJson({ error: "no plan published yet", plan: null }, 404);
   }
+  let plan: Record<string, unknown>;
   if (typeof raw === "string") {
     try {
-      return corsJson(JSON.parse(raw));
+      plan = JSON.parse(raw);
     } catch {
       return corsJson({ error: "stored plan is corrupt" }, 500);
     }
+  } else {
+    plan = raw as Record<string, unknown>;
   }
-  return corsJson(raw);
+  // Honesty layer: annotate the served plan with session availability and
+  // staleness so the UI never presents a stale public-data placeholder as a
+  // current personalised plan.
+  const sessionAvailable = false; // Worker holds no FPL auth cookies; plan is public-data only.
+  let stale = false;
+  let currentGameweek: number | null = null;
+  try {
+    const bootstrapRaw = await fetchWithCache<Record<string, unknown>>(
+      env,
+      "bootstrap",
+      `${FPL_API_BASE}/bootstrap-static/`,
+      CACHE_TTL,
+    );
+    const events = (bootstrapRaw.events || []) as Array<Record<string, unknown>>;
+    for (const ev of events) {
+      if (ev.is_current === true) {
+        currentGameweek = Number(ev.id);
+        break;
+      }
+    }
+    // If no event is marked current (edge case), fall back to the next one.
+    if (currentGameweek === null) {
+      for (const ev of events) {
+        if (ev.is_next === true) {
+          currentGameweek = Number(ev.id);
+          break;
+        }
+      }
+    }
+    const planGw = plan.gameweek != null ? Number(plan.gameweek) : null;
+    if (currentGameweek !== null && planGw != null && planGw !== currentGameweek) {
+      stale = true;
+    }
+  } catch {
+    // Bootstrap unavailable — cannot determine staleness; serve plan as-is.
+  }
+  plan.session_available = sessionAvailable;
+  plan.stale = stale;
+  if (currentGameweek !== null) plan.current_gameweek = currentGameweek;
+  return corsJson(plan);
 }
 
 async function handlePostPlan(request: Request, env: Env): Promise<Response> {

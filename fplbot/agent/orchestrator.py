@@ -511,6 +511,36 @@ class Orchestrator:
             f.write(f"- Transfers: {len(entry['transfers'])}\n")
             f.write(f"- Captain: {entry['captain'] or 'none'}\n")
 
+    def record_outcome(
+        self,
+        gameweek: int,
+        actual_transfers: list[dict] | None = None,
+        actual_captain: str | None = None,
+        actual_chip: str | None = None,
+        notes: str | None = None,
+    ) -> None:
+        """Append an outcome-tracking entry to the journal.
+
+        Records what actually happened after a gameweek completes so the
+        agent's predictions can be compared against reality ("last week we
+        said X, you got Y"). Intended to be called post-gameweek, once
+        actual FPL results are known.
+        """
+        JOURNAL_DIR.mkdir(parents=True, exist_ok=True)
+        with JOURNAL.open("a") as f:
+            f.write(f"\n## Gameweek {gameweek} — Outcome tracking (post-GW)\n")
+            f.write(f"- Recorded: {_now_iso()}\n")
+            if actual_transfers is not None:
+                f.write(f"- Actual transfers: {len(actual_transfers)}\n")
+                for t in actual_transfers:
+                    f.write(f"  - {t.get('out', '?')} -> {t.get('in', '?')}\n")
+            else:
+                f.write("- Actual transfers: not recorded\n")
+            f.write(f"- Actual captain: {actual_captain or 'not recorded'}\n")
+            f.write(f"- Actual chip: {actual_chip or 'hold/not recorded'}\n")
+            if notes:
+                f.write(f"- Notes: {notes}\n")
+
     # ── full loop ──
 
     def _already_processed(self, gameweek: int | None) -> bool:
