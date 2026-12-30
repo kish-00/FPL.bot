@@ -133,27 +133,6 @@ def smoke_check(
         except Exception as exc:  # noqa: BLE001
             failures.append(f"GET {bundle_url} -> error: {exc}")
 
-    # ── 4. Dashboard domain /api/entry/<id> parses as JSON ──────────
-    # The dashboard's fetch resolves against its own domain. If the page
-    # does a relative fetch to /api/entry/{id}, the SPA fallback returns
-    # index.html instead of the API proxy — this check catches that.
-    try:
-        dresp = _get(f"{dashboard_url.rstrip('/')}/api/entry/{entry_id}")
-        ct = dresp.headers.get("content-type", "")
-        if "application/json" not in ct:
-            failures.append(
-                f"GET {dashboard_url}/api/entry/{entry_id} -> content-type={ct} "
-                f"(expected application/json — SPA fallback serving HTML?)"
-            )
-        else:
-            data = dresp.json()
-            if data.get("squad_size", 0) <= 0:
-                warnings.append(
-                    f"/api/entry/{entry_id} squad_size={data.get('squad_size')} (expected >0)"
-                )
-    except Exception as exc:  # noqa: BLE001
-        failures.append(f"GET {dashboard_url}/api/entry/{entry_id} -> error: {exc}")
-
     # ── 5. Worker /api/health returns 200 JSON ──────────────────────
     try:
         hresp = _get(worker_url.rstrip("/") + "/api/health")

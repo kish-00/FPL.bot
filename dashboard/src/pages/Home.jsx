@@ -10,6 +10,7 @@ import {
   Clock,
   ShieldCheck,
   Bot,
+  Users,
 } from 'lucide-react';
 
 export function HomePage() {
