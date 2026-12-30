@@ -37,7 +37,7 @@ Verify the installation:
 
 ```bash
 fplbot --help
-make test                        # 117 tests, no network needed
+make test                        # 147 tests, no network needed
 ```
 
 > **If you moved the repo folder after creating `.venv`:** virtual environments store absolute paths. Recreate `.venv` (`python3 -m venv .venv`) if `fplbot` fails with a "bad interpreter" error.

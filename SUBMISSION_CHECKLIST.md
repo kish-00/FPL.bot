@@ -18,7 +18,7 @@
 
 ### Code Quality
 - [x] All agent modules import correctly: `fplbot.agent.*`
-- [x] CLI commands work: `fplbot agent draft`, `transfers`, `chips`, `captain`, `full`
+- [x] CLI commands work: `fplbot draft/transfers/chips/captain/full` and `fplbot agent plan/run/status`
 - [x] Tests pass: `pytest tests/ -v` (147 passed)
 - [x] Lint passes: `ruff check .`
 - [x] No hardcoded API keys or secrets in code

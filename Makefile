@@ -23,19 +23,19 @@ check: ## Lint and type-check
 lint: check ## Alias for check
 
 agent-squad: ## Run squad optimization agent
-	$(PYTHON) -m fplbot.cli agent draft
+	$(PYTHON) -m fplbot.cli.main draft
 
 agent-transfers: ## Run transfer recommendations agent
-	$(PYTHON) -m fplbot.cli agent transfers
+	$(PYTHON) -m fplbot.cli.main transfers
 
 agent-chips: ## Run chip timing agent
-	$(PYTHON) -m fplbot.cli agent chips
+	$(PYTHON) -m fplbot.cli.main chips
 
 agent-captain: ## Run captain selection agent
-	$(PYTHON) -m fplbot.cli agent captain
+	$(PYTHON) -m fplbot.cli.main captain
 
 agent-full: ## Run full end-to-end agent workflow
-	$(PYTHON) -m fplbot.cli agent full
+	$(PYTHON) -m fplbot.cli.main full
 
 deploy: ## Deploy Cloudflare Worker
 	npx wrangler deploy
@@ -47,6 +47,6 @@ submission-package: ## Create submission package (excludes caches, state, env, n
 	@echo "Creating submission package..."
 	@mkdir -p submission
 	@rm -f submission/fpl-bot-agent.zip
-	@zip -r submission/fpl-bot-agent.zip fplbot/ docs/ wrangler.jsonc dashboard/ README.md README_competition.md pyproject.toml Makefile tests/ agent-network.json \
-		-x '*__pycache__*' -x '*.pyc' -x '*.pyo' -x '.env' -x '.env.*' -x 'storage_state.json' -x '.cache/*' -x '*/node_modules/*' -x 'dashboard/node_modules/*' -x 'dashboard/dist/*' -x 'dashboard/.wrangler/*' -x '.git/*' -x '.venv/*' -x 'worker-configuration.d.ts' -x '.wrangler/*' -x '.wrangler/**'
+	@zip -r submission/fpl-bot-agent.zip fplbot/ docs/ wrangler.jsonc dashboard/ README.md README_competition.md LICENSE SUBMISSION_CHECKLIST.md WAVE_A_SUMMARY.md WAVE_B_SUMMARY.md .env.example pyproject.toml Makefile tests/ agent-network.json \
+		-x '*__pycache__*' -x '*.pyc' -x '*.pyo' -x '.env' -x 'storage_state.json' -x '.cache/*' -x '*/node_modules/*' -x 'dashboard/node_modules/*' -x 'dashboard/dist/*' -x 'dashboard/.wrangler/*' -x '.git/*' -x '.venv/*' -x 'worker-configuration.d.ts' -x '.wrangler/*' -x '.wrangler/**'
 	@echo "Package created at submission/fpl-bot-agent.zip"

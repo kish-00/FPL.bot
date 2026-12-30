@@ -21,7 +21,7 @@ pytest tests -v                 # or: make test
 pytest tests --cov=fplbot --cov-report=term-missing   # or: make test-cov
 ```
 
-The suite has **117 tests** across:
+The suite has **147 tests** across:
 
 | File | Covers |
 |---|---|
