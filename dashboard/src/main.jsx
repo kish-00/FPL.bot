@@ -6,8 +6,6 @@ import './index.css';
 const rootEl = document.getElementById('root');
 if (rootEl) {
   createRoot(rootEl).render(
-    <React.StrictMode>
-      <App />
-    </React.StrictMode>,
+    <App />
   );
 }
