@@ -199,4 +199,5 @@ def test_no_leaking_features_in_any_model_set() -> None:
         get_minutes_feature_columns(),
         get_price_change_feature_columns(),
     ):
-        assert not leaking.intersection(cols), f"leaking feature(s) present: {leaking.intersection(cols)}"
+        leaking_found = leaking.intersection(cols)
+        assert not leaking_found, f"leaking feature(s) present: {leaking_found}"

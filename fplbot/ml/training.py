@@ -17,7 +17,6 @@ from fplbot.data.fetcher import fetch_players
 from fplbot.ml.features import (
     build_player_features,
     get_minutes_feature_columns,
-    get_feature_columns,
     get_price_change_feature_columns,
     get_xp_feature_columns,
 )
@@ -172,7 +171,8 @@ def train_all_models(
     X_price = _model_feature_matrix(df, price_cols)
 
     logger.info(
-        "Training data: {n} samples | XP: {xp} features | Minutes: {min} features | Price: {price} features",
+        "Training data: {n} samples | XP: {xp} features | "
+        "Minutes: {min} features | Price: {price} features",
         n=len(df),
         xp=len(xp_cols),
         min=len(minutes_cols),

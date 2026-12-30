@@ -14,7 +14,6 @@ from loguru import logger
 from fplbot.ml.features import (
     build_player_features,
     get_minutes_feature_columns,
-    get_feature_columns,
     get_price_change_feature_columns,
     get_xp_feature_columns,
 )
@@ -109,7 +108,9 @@ class ModelManager:
         """Predict price change direction (-1=fall, 0=same, 1=rise)."""
         self._ensure_loaded()
         assert self.price_model is not None
-        X = self._extract_features(players_df, get_price_change_feature_columns(), fixtures_df, teams_df)
+        X = self._extract_features(
+            players_df, get_price_change_feature_columns(), fixtures_df, teams_df
+        )
         if self.use_onnx:
             return self.price_model.predict_onnx(X).flatten()
         return self.price_model.predict(X).flatten()

@@ -28,7 +28,6 @@ from mip import BINARY, CBC, INTEGER, MAXIMIZE, Model, OptimizationStatus
 
 from fplbot.core.models import Player
 from fplbot.data.fetcher import fetch_fixtures, fetch_gameweeks, fetch_players
-from fplbot.agent.fixtures import build_matrix
 from fplbot.ml.inference import get_model_manager
 
 # Position element_type codes from FPL API

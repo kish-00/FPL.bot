@@ -65,15 +65,13 @@ export function TransfersPage() {
     try {
       // Build transfer recommendations from the real squad using already-loaded
       // player data — no second bootstrap fetch.
-      const bank = entry?.bank ?? 0;
+      let remainingBank = entry?.bank ?? 0;
       const freeTransfers = entry?.free_transfers ?? 0;
+      let transfersUsed = 0;
       const usedInIds = new Set();
       const recommendations = [];
 
       for (const out of squadPlayers) {
-        // Respect free transfers: stop once we've used them all.
-        if (recommendations.length >= freeTransfers) break;
-
         const samePos = players.filter(
           (p) => p.element_type === out.element_type && p.id !== out.id && !squadIds.includes(p.id)
         );
@@ -95,15 +93,20 @@ export function TransfersPage() {
         if (xpGain <= 0.5) continue;
 
         const costDelta = (bestIn.now_cost - out.now_cost) / 10;
-        // Affordability: net cost must not exceed the bank.
-        if (costDelta > bank) continue;
+        // Affordability: net cumulative cost must not exceed the bank.
+        if (costDelta > remainingBank) continue;
 
+        // Count against free transfers first; allow paid transfers (hit) once
+        // free transfers are exhausted so the page never returns zero results.
+        transfersUsed += 1;
+        remainingBank -= costDelta;
         usedInIds.add(bestIn.id);
         recommendations.push({
           player_out: out,
           player_in: bestIn,
           xp_gain: xpGain,
           cost_delta: costDelta,
+          hit: transfersUsed > freeTransfers,
         });
       }
 
@@ -289,6 +292,7 @@ export function TransfersPage() {
                   <th className="px-4 py-3 text-sm font-semibold text-slate-600">In</th>
                   <th className="px-4 py-3 text-sm font-semibold text-slate-600 text-right">xP Δ</th>
                   <th className="px-4 py-3 text-sm font-semibold text-slate-600 text-right">Cost Δ</th>
+                  <th className="px-4 py-3 text-sm font-semibold text-slate-600 text-right">Hit</th>
                   <th className="px-4 py-3 text-sm font-semibold text-slate-600 text-right">Net Value</th>
                 </tr>
               </thead>
@@ -326,6 +330,13 @@ export function TransfersPage() {
                     <td className="px-4 py-3 text-right">
                       <span className={`font-medium ${rec.cost_delta < 0 ? 'text-green-600' : 'text-red-600'}`}>
                         {rec.cost_delta >= 0 ? '+' : ''}£{Math.abs(rec.cost_delta).toFixed(1)}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <span
+                        className={`font-medium text-xs ${rec.hit ? 'text-orange-600' : 'text-green-600'}`}
+                      >
+                        {rec.hit ? '-4' : '0'}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right font-bold text-slate-900">

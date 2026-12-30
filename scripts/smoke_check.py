@@ -29,7 +29,6 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-from typing import Optional
 
 import requests
 
@@ -38,7 +37,7 @@ def _get(url: str, timeout: int = 20) -> requests.Response:
     return requests.get(url, timeout=timeout, headers={"Accept": "application/json"})
 
 
-def _extract_js_bundle(html: str) -> Optional[str]:
+def _extract_js_bundle(html: str) -> str | None:
     """Return the first <script src=...> asset path from the dashboard HTML."""
     match = re.search(r'<script[^>]+src="([^"]+\.js)"', html)
     return match.group(1) if match else None

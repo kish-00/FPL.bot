@@ -74,7 +74,11 @@ def draft(
     console.print(table)
 
 
-def _fetch_real_squad(entry_id: int, all_players: list[Player], gameweek: int) -> tuple[list[Player], int]:
+def _fetch_real_squad(
+    entry_id: int,
+    all_players: list[Player],
+    gameweek: int,
+) -> tuple[list[Player], int]:
     """Read picks from the public /entry/{id}/event/{gw}/picks/ endpoint
     and resolve them to Player objects.
 
@@ -103,17 +107,16 @@ def _fetch_real_squad(entry_id: int, all_players: list[Player], gameweek: int) -
             )
         return resp.json().get("picks") or []
 
-    def _transfers_latest() -> list[dict]:
-        """Pending transfers already made for the upcoming gameweek.
+    def _transfers_for_gameweek(gw: int) -> list[dict]:
+        """Transfers already made for a specific gameweek.
 
-        The picks endpoint shows the squad *before* pending transfers are
-        applied (pre-deadline). This endpoint surfaces them so the CLI can
-        recommend against the squad the manager will actually have.
+        /entry/{id}/transfers/ returns the full season history. We only
+        want transfers whose event is ``gw`` — those are pending transfers
+        made pre-deadline that aren't yet reflected in any GW's picks.
+        Only consulted on the fallback path (target GW has no picks yet).
         """
         url = f"{base}/entry/{entry_id}/transfers/"
         resp = requests.get(url, headers=headers, timeout=20)
-        if resp.status_code == 404:
-            return []
         if resp.status_code != 200:
             return []
         data = resp.json()
@@ -121,7 +124,11 @@ def _fetch_real_squad(entry_id: int, all_players: list[Player], gameweek: int) -
             current = data.get("current") or []
         else:
             current = data if isinstance(data, list) else []
-        return [t for t in current if t.get("element_in") and t.get("element_out")]
+        return [
+            t
+            for t in current
+            if t.get("element_in") and t.get("element_out") and t.get("event") == gw
+        ]
 
     # ── Try the target gameweek first ──────────────────────────────
     picks = _picks_for(gameweek)
@@ -149,17 +156,20 @@ def _fetch_real_squad(entry_id: int, all_players: list[Player], gameweek: int) -
     player_map = {p.id: p for p in all_players}
     actual_squad = [player_map[pid] for pid in picked_ids if pid in player_map]
 
-    # ── Apply pending transfers (transfers-latest) ───────────────────
-    # Remove players transferred out, add players transferred in.
-    for t in _transfers_latest():
-        out_id = t.get("element_out")
-        in_id = t.get("element_in")
-        if out_id and out_id in picked_ids:
-            picked_ids.discard(out_id)
-            actual_squad = [p for p in actual_squad if p.id != out_id]
-        if in_id and in_id in player_map and in_id not in picked_ids:
-            picked_ids.add(in_id)
-            actual_squad.append(player_map[in_id])
+    # ── Apply pending transfers for the target gameweek ───────────────
+    # Picks already reflect every transfer up to and including picks_gw.
+    # Only on the fallback path (picks_gw < gameweek) do we need to apply
+    # transfers made between picks_gw and the target gameweek.
+    if picks_gw != gameweek:
+        for t in _transfers_for_gameweek(gameweek):
+            out_id = t.get("element_out")
+            in_id = t.get("element_in")
+            if out_id and out_id in picked_ids:
+                picked_ids.discard(out_id)
+                actual_squad = [p for p in actual_squad if p.id != out_id]
+            if in_id and in_id in player_map and in_id not in picked_ids:
+                picked_ids.add(in_id)
+                actual_squad.append(player_map[in_id])
 
     if len(actual_squad) < 11:
         msg = f"Only {len(actual_squad)} squad players resolved from {len(picked_ids)} picks"
@@ -544,8 +554,8 @@ def outcome(
     Call post-gameweek once actual FPL results are known, so the agent's
     predictions can be compared against reality ("last week we said X, you got Y").
     """
-    from fplbot.agent.orchestrator import Orchestrator
     from fplbot.agent.guardrails import Guardrails
+    from fplbot.agent.orchestrator import Orchestrator
 
     orch = Orchestrator(guardrails=Guardrails())
     try:

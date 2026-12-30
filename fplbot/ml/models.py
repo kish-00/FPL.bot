@@ -21,7 +21,11 @@ from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-from fplbot.ml.features import get_feature_columns
+from fplbot.ml.features import (
+    get_minutes_feature_columns,
+    get_price_change_feature_columns,
+    get_xp_feature_columns,
+)
 
 
 class BaseFPLModel:
@@ -33,7 +37,7 @@ class BaseFPLModel:
         self.model_dir.mkdir(parents=True, exist_ok=True)
         self.pipeline: Pipeline | None = None
         self.is_trained = False
-        self.feature_columns: list[str] = get_feature_columns()
+        self.feature_columns: list[str] | None = None
         self.metrics: dict[str, float] = {}
 
     def _model_path(self, extension: str = "pkl") -> Path:
@@ -115,6 +119,7 @@ class XPModel(BaseFPLModel):
 
     def __init__(self, model_dir: Path | None = None):
         super().__init__(model_dir=model_dir, model_name="xp_model")
+        self.feature_columns = list(get_xp_feature_columns())
 
     def build_pipeline(self) -> Pipeline:
         return Pipeline(
@@ -167,6 +172,7 @@ class MinutesModel(BaseFPLModel):
     def __init__(self, model_dir: Path | None = None):
         super().__init__(model_dir=model_dir, model_name="minutes_model")
         self.classes_ = np.array([0, 45, 60, 90])
+        self.feature_columns = list(get_minutes_feature_columns())
 
     def build_pipeline(self) -> Pipeline:
         return Pipeline(
@@ -230,6 +236,7 @@ class PriceChangeModel(BaseFPLModel):
     def __init__(self, model_dir: Path | None = None):
         super().__init__(model_dir=model_dir, model_name="price_change_model")
         self.classes_ = np.array([-1, 0, 1])
+        self.feature_columns = list(get_price_change_feature_columns())
 
     def build_pipeline(self) -> Pipeline:
         return Pipeline(

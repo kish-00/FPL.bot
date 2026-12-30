@@ -63,6 +63,41 @@ def test_fetch_real_squad_resolves_picks(tmp_path: Path) -> None:
     assert [p.web_name for p in squad] == [f"Player{i}" for i in range(1, 12)]
 
 
+def test_fetch_real_squad_does_not_apply_past_transfers_to_current_gw(
+    tmp_path: Path,
+) -> None:
+    """Regression: when target GW picks exist, /entry/{id}/transfers/ history
+    must NOT be applied. transfers-latest returns the full season history;
+    applying it corrupts the squad (issue: squad size ballooned from 15 to 33).
+
+    Squad should match GW picks exactly when the target GW's picks exist.
+    """
+
+    def fake_get(url: str, **kwargs):  # noqa: ARG001
+        if "/event/18/picks/" in url:
+            return _FakeResp(
+                200,
+                {"picks": [{"element": i} for i in range(1, 16)]},
+            )
+        if "/transfers/" in url:
+            # Season history including transfers for many gameweeks — must be ignored.
+            return _FakeResp(
+                200,
+                [
+                    {"event": 3, "element_in": 100, "element_out": 1},
+                    {"event": 17, "element_in": 200, "element_out": 2},
+                ],
+            )
+        return _FakeResp(404, {})
+
+    players = [_make_player(i, f"Player{i}", "MID", 5.0) for i in range(1, 16)]
+    with patch("fplbot.cli.main.requests.get", fake_get):
+        squad, picks_gw = _fetch_real_squad(42, players, gameweek=18)
+    assert picks_gw == 18
+    assert len(squad) == 15, f"expected 15, got {len(squad)}"
+    assert sorted(p.id for p in squad) == sorted(range(1, 16))
+
+
 def test_fetch_real_squad_non_200_raises(tmp_path: Path) -> None:
     """_fetch_real_squad raises on non-200 from public picks endpoint."""
     resp = _FakeResp(401, {})

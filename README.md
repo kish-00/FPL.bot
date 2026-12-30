@@ -69,16 +69,16 @@ playwright install chromium
 fplbot agent --help
 
 # 4. Run one agent loop (dry-run by default — computes & explains, no writes)
-fplbot agent plan --gameweek 17 --entry-id <YOUR_ENTRY_ID>
+fplbot agent plan --gameweek <GW> --entry-id <YOUR_ENTRY_ID>
 
 # 5. Publish the plan to the public Worker (confirm mode)
-fplbot agent plan --gameweek 17 --entry-id <YOUR_ENTRY_ID> --confirm
+fplbot agent plan --gameweek <GW> --entry-id <YOUR_ENTRY_ID> --confirm
 
-# 6. Trigger a run through the public Worker API
-fplbot agent run --entry-id <YOUR_ENTRY_ID>
-
-# 7. Read the latest published plan and Worker health
+# 6. Read the latest published plan and Worker health
 fplbot agent status
+
+# 7. (Deprecated) Trigger a run — removed in v1; use `plan --confirm` instead
+fplbot agent run --entry-id <YOUR_ENTRY_ID>   # exits 1: /api/run was removed
 ```
 
 Example plan output (`data/plan.md`):
