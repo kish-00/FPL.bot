@@ -17,7 +17,7 @@ Turn FPL.bot from a Fantasy Premier League optimization suite into a browser-nat
 | Teams and strength ratings | `/bootstrap-static/` | Public |
 | Fixtures + difficulty (FDR 1-5) | `/fixtures/` | Public |
 | Gameweek list with deadlines | `/bootstrap-static/` events | Public |
-| Current squad, bank, free transfers, chip state | `/my-team/{entry_id}/` | Login session (Playwright storage_state) |
+| Current squad, bank, free transfers, chip state | `/api/entry/{entry_id}/` (Worker proxy) | Public |
 | Chips used this season | `/entry/{entry_id}/history/` | Public |
 | Entry validation | `/entry/{entry_id}/` | Public |
 

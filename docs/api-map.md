@@ -2,7 +2,7 @@
 
 **Source:** https://fantasy.premierleague.com/api (public, no key required for reads)  
 **Verified:** Day 2, Fri Dec 25, 2026 — live responses against bootstrap-static (686 players, 20 teams, GW17 next, deadline 2026-12-26T11:00Z)  
-**Auth rule:** Only `/my-team/{entry_id}/` and write endpoints require the logged-in Playwright session; everything else is public.
+**Auth rule:** All FPL API reads are public (no login session required); the agent reads squad state from the Worker's public `/api/entry/{id}` proxy instead of authenticated `/my-team/`.
 
 ## Endpoint map
 
@@ -17,7 +17,7 @@
 | `GET /entry/{entry_id}/history/` | Season and gameweek history including chips used | Public | Which chips remain for the chip engine | 6 h | `entry-{entry_id}-history` |
 | `GET /entry/{entry_id}/event/{gw}/picks/` | The 15-man lineup for a past gameweek | Public | Historical analysis and journal validation | 6 h | `entry-{entry_id}-picks-{gw}` |
 | `GET /entry/{entry_id}/transfers/` | Transfer log with costs | Public | Cross-check executed transfers against the plan | 6 h | `entry-{entry_id}-transfers` |
-| `GET /my-team/{entry_id}/` | Current squad with purchase/selling prices, bank, free transfers, chip state | Login session | **The agent's eyes on its own team** (squad state, bank, chips) | 15 min | `my-team-{entry_id}` |
+| `GET /api/entry/{id}/` (Worker proxy) | Current squad, bank, free_transfers, chips (aggregated from public entry endpoints) | Public | **Orient step — squad state, bank, chips** for transfer/captaincy/chip advice | 6 h | `entry-{id}` |
 | Write endpoints (lineup, transfers, chips) | Authenticated mutations of the team | Login session | Deferred in v1: recommend-only | — | — |
 
 ## Fields that matter (read by the agent)
@@ -39,12 +39,12 @@
 | `deadline_time` | bootstrap-static (events) | Deadline countdown, scheduling |
 | `is_current` / `is_next` / `is_previous` | bootstrap-static (events) | Current gameweek state |
 | `chips` (played list) | entry history | Which chips remain available |
-| Squad, bank, `free_transfers`, chip state | my-team (authenticated) | Orient step — what the manager actually has |
+| Squad, bank, `free_transfers`, chip state | /api/entry/{id} (Worker proxy) | Public | Orient step — what the manager actually has |
 
 ## Authentication decision (Day 2 outcome)
 
-- **Public reads:** bootstrap-static, fixtures, event live, event-status, element-summary, entry/history/picks/transfers — fetched via plain HTTP (or Playwright request context), no login needed.
-- **Authenticated read:** `/my-team/{entry_id}/` — requires the Playwright `storage_state` session captured on Day 4. Isolated in `agent/session_manager.py` so the rest of the pipeline stays public-data-only if login is unavailable.
+- **Public reads:** all FPL API endpoints plus the Worker's `/api/entry/{id}` proxy — fetched via plain HTTP, no login needed.
+- **Authenticated read:** `/my-team/{entry_id}/` is a legacy authenticated path no longer used by the agent (kept for reference). The rest of the pipeline stays public-data-only.
 - **Writes:** deferred in v1 (recommend-first); revisit platform terms before enabling.
 
 ## Cache contract

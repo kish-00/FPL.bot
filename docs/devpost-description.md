@@ -26,8 +26,7 @@ callable by (and useful to) other agents.
 - **Observe:** refreshes the FPL API cache (players, fixtures, element
   summaries) and validates schemas
 - **Orient:** establishes gameweek state — deadline countdown, free
-  transfers, chips remaining (via the authenticated /my-team/ session when
-  available)
+  transfers, chips remaining (from the public `/api/entry/{id}` endpoint)
 - **Decide:** chip timing (Wildcard / Free Hit / Bench Boost / Triple
   Captain), transfer recommendations and captaincy, each with rationale
   strings
@@ -92,7 +91,7 @@ solver extensions cannot run on the Workers runtime.
 ## What is next
 
 - Enable confirmed writes to FPL after platform-terms review
-- Live authenticated /my-team/ session (requires one-time interactive login)
+- Live authenticated /my-team/ session (requires one-time interactive login) — superseded by public `/api/entry/{id}` squad reads
 - Mobile-friendly agent interface
 - Otari integration
 

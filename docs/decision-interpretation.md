@@ -15,9 +15,10 @@ before this time to take effect.
 
 ### Session
 Whether an authenticated FPL session was available:
-- `public-only` — no login session; plan uses a placeholder squad and public
-  data only. Recommendations are not personalised to your team.
-- `authenticated` — plan uses your real squad from `/my-team/`.
+- `public-only` — no login session; plan uses the real squad from the public
+  `/api/entry/{id}` endpoint (via `fplbot agent plan --entry-id`), so
+  recommendations are personalised to your team without authentication.
+- `authenticated` — legacy mode; squad from `/my-team/` (no longer used by the agent).
 
 ### Chip
 The recommended chip (Wildcard / Free Hit / Bench Boost / Triple Captain) or

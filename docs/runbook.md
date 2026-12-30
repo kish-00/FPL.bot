@@ -74,6 +74,6 @@ runbook expects a human to review the plan first.
 | Problem | Fix |
 |---|---|
 | `playwright` browser missing | `playwright install chromium` |
-| `/my-team/` session invalid | Re-run the interactive login capture (Day 4) |
+| Entry not found via /api/entry/{id} | Verify the entry id is public; the Worker proxies public FPL entry data without auth |
 | Network flaky | Guardrails retry with backoff (Day 16); cache-first reads |
 | Solver can't form a squad | Agent falls back to HOLD (Day 16 reliability) |

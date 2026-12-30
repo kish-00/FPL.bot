@@ -35,7 +35,7 @@ loop:
 | Step | What happens |
 |---|---|
 | **Observe** | Refreshes the FPL API cache (players, fixtures, element summaries) and validates schemas |
-| **Orient** | Establishes gameweek state: deadline countdown, free transfers, chips remaining (via the authenticated /my-team/ session when available) |
+| **Orient** | Establishes gameweek state: deadline countdown, free transfers, chips remaining (from the public /api/entry/{id} endpoint) |
 | **Decide** | Chip timing → transfer recommendations → captaincy, each with rationale strings |
 | **Act** | Writes `plan.json` / `plan.md`; publishes the latest plan to the public Worker; appends a decision-journal entry |
 | **Journal** | Structured audit trail so runs are reproducible and idempotent |
@@ -61,7 +61,7 @@ Requires **Python 3.10+**.
 # 1. Install (from the repo root)
 pip install -e .
 
-# 2. Install Playwright + Chromium (for the authenticated /my-team/ session)
+# 2. Install Playwright + Chromium (optional, for authenticated session capture)
 pip install playwright
 playwright install chromium
 
@@ -117,8 +117,8 @@ hold (expected +0.0 EP over 2 GWs, below 3.0pt threshold) | Alysson: form 1.00 x
            ▼                                       ▼
 ┌─────────────────────────┐      ┌────────────────────────────────┐
 │  FPL API (free, public) │      │  Playwright browser            │
-│  bootstrap/static       │      │  (authenticated /my-team/      │
-│  fixtures / elements    │      |   session, local & gitignored) │
+│  bootstrap/static       │      │  (optional auth session capture) │
+│  fixtures / elements    │      │  for legacy /my-team/ flows      │
 └─────────────────────────┘      └────────────────────────────────┘
 ```
 
@@ -185,7 +185,7 @@ npx wrangler deploy       # deploy the Worker (requires CLOUDFLARE_API_TOKEN)
 
 - The solver (CBC MILP + scikit-learn) runs locally; the Workers runtime cannot execute native extensions, so there is no Worker-side computation
 - Automated writes to FPL are disabled in v1 (recommend-first; `--confirm` publishes to the Worker only)
-- The authenticated `/my-team/` session requires a one-time interactive Playwright login capture
+- The legacy authenticated `/my-team/` session required a one-time interactive Playwright login capture; squad state now reads from the public `/api/entry/{id}` endpoint
 - Predicted points are estimates; the chip engine treats them as ordinal signals, not precise totals
 - The agent interface is a demonstration of the conformance package; real write automation awaits platform-terms review
 

@@ -7,10 +7,11 @@
 ## Context
 
 FPL.bot needs to (a) read public FPL API JSON and (b) read the manager's
-authenticated team state (`/my-team/{entry_id}/`), which only answers with the
-manager's session cookies. Most data is public JSON, so a plain HTTP client
-suffices there; the browser is genuinely required only for capturing and
-reusing the login session (and, per challenge framing, demonstrating real web
+team state. Originally this used authenticated `/my-team/{entry_id}/` (session
+cookies required); it was superseded by the Worker's public `/api/entry/{id}`
+proxy, which serves squad state without authentication. Most data is public
+JSON, so a plain HTTP client suffices; the browser is only needed for
+demonstrating real web interaction.
 navigation).
 
 We evaluated Playwright versus Selenium WebDriver against the axes that matter

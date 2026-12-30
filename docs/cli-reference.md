@@ -81,7 +81,7 @@ Run the agent loop and publish the plan to the public Worker.
 
 | Option | Default | Description |
 |---|---|---|
-| `--entry-id` | none | FPL entry id (for authenticated `/my-team/` squad) |
+| `--entry-id` | none | FPL entry id (squad read from public `/api/entry/{id}`) |
 | `--gameweek` | none | Target gameweek |
 | `--confirm` | off | Enable write/publish to the Worker |
 
@@ -92,15 +92,16 @@ fplbot agent plan --gameweek 17 --confirm  # publish to /api/plan
 
 ### `fplbot agent run`
 
-Trigger a plan run through the public Worker API (logs a run request; the
-scheduled agent publishes a fresh plan each day).
+Deprecated — the `/api/run` endpoint was removed from the Worker. Use
+`fplbot agent plan --gameweek <GW> --entry-id <ID> --confirm` instead to
+compute and publish a plan.
 
 | Option | Default | Description |
 |---|---|---|
 | `--entry-id` | none | FPL entry id |
 
 ```bash
-fplbot agent run --entry-id 123456
+fplbot agent run --entry-id 123456   # exits 1: use `fplbot agent plan` instead
 ```
 
 ### `fplbot agent status`

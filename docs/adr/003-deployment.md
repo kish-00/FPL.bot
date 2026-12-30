@@ -27,9 +27,8 @@ from KV.**
   A `publish` step pushes the latest plan to the Worker (`POST /api/plan`).
   Scheduling is local cron (or GitHub Actions cron; Day 17).
 - **Cloudflare Worker (`src/index.ts`):** already serves FPL API data from KV.
-  Extended with `/api/plan` (GET latest plan, POST to store a plan) and
-  `/api/run` (POST to record a run request, GET to read status). KV namespace
-  `FPL_KV` holds the latest agent plan.
+  Extended with `/api/plan` (GET latest plan, POST to store a plan). KV namespace
+  `FPL_KV` holds the latest agent plan. (`/api/run` was removed in v1.)
 - **Cloudflare Workers dashboard (static assets):** gains an agent interface
   page that loads `agent-network.json`, renders the latest plan, and lets a
   user — or another agent — trigger and read a plan run through the Worker API.
@@ -56,4 +55,4 @@ from KV.**
 
 - Day 15: deployment decision (local engine)
 - Day 17: scheduler (local cron + GitHub Actions)
-- Day 18: `agent-network.json`, Worker `/api/plan` + `/api/run`, dashboard agent page
+- Day 18: `agent-network.json`, Worker `/api/plan`, dashboard agent page (`/api/run` removed in v1)

@@ -24,7 +24,7 @@ as-is and is never edited.
 
 | Direction | Field | Meaning |
 |---|---|---|
-| Input | squad (15 players with sell prices) | Current squad, usually read from /my-team/ |
+| Input | squad (15 players with sell prices) | Current squad, read from the public `/api/entry/{id}` Worker proxy |
 | Input | bank | Cash available in the team (£m) |
 | Input | free_transfers | Transfers available before a points hit applies |
 | Input | buy_candidates / sell_candidates | Agent shortlisted player pools with prices |

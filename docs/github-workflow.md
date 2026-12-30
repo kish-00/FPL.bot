@@ -16,7 +16,7 @@ FPL.bot uses GitHub issues to track bugs, features, and cleanup tasks across the
 |---|---|
 | `bug` | Something doesn't work as intended |
 | `engine` | Core MILP/transfer/chip/captain logic |
-| `auth` | Session capture, /my-team/, publishing |
+| `auth` | Session capture, publishing |
 | `ux` | Dashboard / agent page presentation |
 | `cleanup` | Remove dead or duplicated code |
 | `polish` | Docs, tests, submission package |
