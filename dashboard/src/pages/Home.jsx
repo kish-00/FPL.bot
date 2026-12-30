@@ -1,5 +1,4 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { Card, Skeleton } from '../components/Card';
 import { api } from '../lib/api';
 import {
@@ -24,7 +23,6 @@ export function HomePage() {
   const [timeLeft, setTimeLeft] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const navigate = useNavigate();
 
   useEffect(() => {
     let cancelled = false;
@@ -408,10 +406,6 @@ export function HomePage() {
             className="flex-1 px-3 py-2 border border-border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-accent"
           />
           <button
-            onClick={() => {
-              const id = document.getElementById('entry-id');
-              if (id?.value) navigate(`/entry/${id.value}`);
-            }}
             className="btn-primary px-4"
           >
             Go
