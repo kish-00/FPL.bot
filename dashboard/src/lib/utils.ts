@@ -3,7 +3,7 @@
  */
 
 export const formatPrice = (tenths: number): string => {
-  const n = Number(tenths);
+  const n = Number(tenths) / 10;
   return n === n ? `£${n.toFixed(1)}m` : `£0.0m`;
 };
 

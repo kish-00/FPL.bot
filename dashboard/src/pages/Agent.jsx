@@ -53,7 +53,7 @@ export function AgentPage() {
       });
       const data = await resp.json();
       if (data.ok) {
-        setRun({ id: data.runId, status: 'logged' });
+        setRun({ id: data.runId, status: data.status });
       } else {
         setError(data.error || 'Run request failed');
       }
@@ -196,20 +196,21 @@ export function AgentPage() {
             {loading ? (
               <>
                 <RefreshCcw size={16} className="animate-spin mr-2" />
-                Submitting…
+                Queuing…
               </>
             ) : (
               <>
                 <Play size={16} className="mr-2" />
-                Request a plan run
+                Queue a plan run
               </>
             )}
           </button>
         </div>
         {run && (
           <div className="mb-4 p-3 rounded-xl bg-blue-50 border border-blue-100 text-blue-800 text-sm">
-            Run <code className="font-mono">{run.id}</code> — logged. The scheduled agent publishes a
-            fresh plan each day (~09:00 UTC); refresh to see the latest plan.
+            Run <code className="font-mono">{run.id}</code> — queued (status: {run.status}). The
+            scheduled agent publishes a fresh plan ahead of each deadline; refresh to see the latest
+            plan.
           </div>
         )}
         {plan ? (

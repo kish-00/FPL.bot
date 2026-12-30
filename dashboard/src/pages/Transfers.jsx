@@ -32,11 +32,21 @@ export function TransfersPage() {
       const response = await fetch(`${api.workerUrl}/api/bootstrap`);
       const bootstrap = await response.json();
       
-      // Use the first 15 players as placeholder squad
-      const squad = bootstrap.elements.slice(0, 15);
-      
-      // Simple transfer recommendation: find upgrades within budget
+      // Build a diverse placeholder squad (top players by ep_next, max 3 per team)
+      // instead of bootstrap.elements.slice(0, 15) which is all Arsenal (team 1).
       const allPlayers = bootstrap.elements;
+      const squad = [];
+      const teamCounts = {};
+      for (const p of allPlayers.sort((a, b) => (b.ep_next || 0) - (a.ep_next || 0))) {
+        if (squad.length >= 15) break;
+        const t = p.team || 1;
+        if ((teamCounts[t] || 0) < 3) {
+          squad.push(p);
+          teamCounts[t] = (teamCounts[t] || 0) + 1;
+        }
+      }
+
+      // Simple transfer recommendation: find upgrades within budget
       const recommendations = [];
       
       for (const out of squad) {

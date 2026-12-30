@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Card, Skeleton } from '../components/Card';
 import { api } from '../lib/api';
-import { useNavigate } from 'react-router-dom';
 import {
   Activity,
   Users,
@@ -10,6 +9,7 @@ import {
   TrendingDown,
   Clock,
   ShieldCheck,
+  Bot,
 } from 'lucide-react';
 
 export function HomePage() {
@@ -48,17 +48,11 @@ export function HomePage() {
           // Plan not published yet — deadline/chips fall back to gameweek data below.
         }
 
-        try {
-          const changesResp = await fetch(`${api.workerUrl}/api/price-changes`);
-          if (changesResp.ok) {
-            const changes = await changesResp.json();
-            if (!cancelled) setPriceChanges(changes.changes?.length ?? 0);
-          } else {
-            if (!cancelled) setPriceChanges('—');
-          }
-        } catch {
-          if (!cancelled) setPriceChanges('—');
-        }
+        // Compute price changes from the already-fetched bootstrap data
+        // (cost_change_event / cost_change_start are in tenths of £1m).
+        const risers = elements.filter((p) => (p.cost_change_event || 0) > 0).length;
+        const fallers = elements.filter((p) => (p.cost_change_event || 0) < 0).length;
+        if (!cancelled) setPriceChanges(`${risers} up / ${fallers} down`);
 
         const health = await api.health();
         if (!cancelled) setSystemHealth(health.status || 'unknown');
@@ -171,9 +165,18 @@ export function HomePage() {
   return (
     <div>
       <div className="mb-8">
-        <h1 className="text-4xl font-display font-bold text-ink">FPL.bot Dashboard</h1>
+        <h1 className="text-4xl font-display font-bold text-ink">FPL.bot</h1>
         <p className="text-muted mt-2">
-          Fantasy Premier League squad optimization, powered by CBC solver and ML predictions.
+          Autonomous Fantasy Premier League agent — transfers, captaincy, chip timing, and gameweek
+          plans with explainable rationales. Powered by CBC MILP optimization and live FPL data.
+        </p>
+        <p className="text-muted mt-2">
+          <a
+            href="/agent"
+            className="text-accent hover:underline font-medium"
+          >
+            View the public agentic site →
+          </a>
         </p>
       </div>
 
@@ -345,34 +348,20 @@ export function HomePage() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
         <Card>
           <h3 className="text-lg font-display font-bold text-ink mb-4 flex items-center gap-2">
-            <Users size={20} className="text-accent" />
-            Quick Actions
+            <Bot size={20} className="text-accent" />
+            About the Agent
           </h3>
-          <div className="space-y-3">
-            <button
-              className="btn-primary w-full"
-              onClick={() => navigate('/squad')}
-            >
-              Optimize My Squad
-            </button>
-            <button
-              className="btn-secondary w-full"
-              onClick={() => navigate('/players')}
-            >
-              Browse Players
-            </button>
-            <button
-              className="btn-secondary w-full"
-              onClick={() => navigate('/gameweeks')}
-            >
-              View Gameweeks
-            </button>
-            <button
-              className="btn-secondary w-full"
-              onClick={() => navigate('/ml')}
-            >
-              ML Predictions
-            </button>
+          <div className="space-y-3 text-sm">
+            <p className="text-muted">
+              FPL.bot is an autonomous agent for Fantasy Premier League management. It observes live
+              FPL data, orients to your squad state, decides transfers/captaincy/chips with
+              explainable rationales, and acts by publishing a weekly plan.
+            </p>
+            <p className="text-muted">
+              The public agentic site at <a href="/agent" className="text-accent hover:underline">/agent</a>
+              declares a conforming <code className="text-xs bg-slate-light px-1.5 rounded">agent-network.json</code>
+              descriptor and serves the latest plan via the Worker API.
+            </p>
           </div>
         </Card>
 
