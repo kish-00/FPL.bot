@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Card, Skeleton } from '../components/Card';
 import { api } from '../lib/api';
 import {
@@ -23,6 +23,46 @@ export function HomePage() {
   const [timeLeft, setTimeLeft] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function fetchData() {
+      try {
+        const bootstrap = await api.bootstrap();
+        const elements = bootstrap.elements || [];
+        if (!cancelled) setPlayers(elements);
+        if (!cancelled) setTotalPlayers(elements.length);
+
+        const events = bootstrap.events || [];
+        const upcoming = events.filter((gw) => !gw.finished);
+        if (!cancelled) setGameweeks(events);
+        if (!cancelled) setUpcomingGWs(upcoming.length);
+
+        try {
+          const p = await api.plan();
+          if (!cancelled) setPlan(p);
+        } catch {
+          // Plan not published yet.
+        }
+
+        const risers = elements.filter((p) => (p.cost_change_event || 0) > 0).length;
+        const fallers = elements.filter((p) => (p.cost_change_event || 0) < 0).length;
+        if (!cancelled) setPriceChanges(`${risers} up / ${fallers} down`);
+
+        const health = await api.health();
+        if (!cancelled) setSystemHealth(health.status || 'unknown');
+      } catch (err) {
+        if (!cancelled) setError('Failed to load dashboard data.');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+
+    fetchData();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const changeOf = (p) => Number(p.cost_change_event || p.cost_change_start || 0);
   const allRising = players.filter((p) => changeOf(p) > 0).sort((a, b) => changeOf(b) - changeOf(a));
