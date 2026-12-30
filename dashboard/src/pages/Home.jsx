@@ -3,7 +3,6 @@ import { Card, Skeleton } from '../components/Card';
 import { api } from '../lib/api';
 import {
   Activity,
-  Users,
   Calendar,
   TrendingUp,
   TrendingDown,

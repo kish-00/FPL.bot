@@ -9,6 +9,7 @@ import { MlPage } from './pages/Ml';
 import { TransfersPage } from './pages/Transfers';
 import { DraftPage } from './pages/Draft';
 import { AgentPage } from './pages/Agent';
+import { EntryPage } from './pages/Entry';
 
 function App() {
   return (
@@ -23,6 +24,7 @@ function App() {
           <Route path="/transfers" element={<TransfersPage />} />
           <Route path="/draft" element={<DraftPage />} />
           <Route path="/agent" element={<AgentPage />} />
+          <Route path="/entry/:entryId" element={<EntryPage />} />
         </Routes>
       </Layout>
     </Router>

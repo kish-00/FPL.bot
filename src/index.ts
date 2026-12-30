@@ -212,6 +212,10 @@ export default {
     if (path === "/api/run" && request.method === "POST") {
       return handlePostRun(request, env);
     }
+    const entryMatch = path.match(/^\/api\/entry\/([^/]+)$/);
+    if (entryMatch && request.method === "GET") {
+      return handleGetEntry(entryMatch[1], env);
+    }
 
     return new Response(JSON.stringify({ error: "not found" }), {
       status: 404,
@@ -462,6 +466,36 @@ async function handleGetRun(runId: string, env: Env): Promise<Response> {
     }
   }
   return corsJson(raw);
+}
+
+async function handleGetEntry(entryId: string, env: Env): Promise<Response> {
+  // Public proxy for /my-team/{entry_id}/. Requires FPL authentication cookies
+  // which the Worker does not hold; returns 401 without them. This endpoint
+  // is ready for session-aware proxying once auth cookies are stored in KV.
+  try {
+    const resp = await fetch(`${FPL_API_BASE}/my-team/${entryId}/`, {
+      headers: { Accept: "application/json" },
+    });
+    if (!resp.ok) {
+      return corsJson(
+        { error: `FPL /my-team/ returned ${resp.status}` },
+        resp.status === 401 || resp.status === 403 ? 401 : 502
+      );
+    }
+    const data = await resp.json();
+    const picks = data.picks || [];
+    const entryHistory = data.entry_history || {};
+    return corsJson({
+      entry_id: parseInt(entryId, 10),
+      player_name: data.player_name || "Unknown",
+      squad_size: picks.length,
+      bank: (entryHistory.bank || data.bank || 0) / 10,
+      free_transfers: entryHistory.free_transfers || data.free_transfers || 1,
+      picks: picks.map((p: any) => ({ element: p.element, position: p.position })),
+    });
+  } catch {
+    return corsJson({ error: "failed to fetch entry data" }, 502);
+  }
 }
 
 // ── Data refresh jobs ──────────────────────────────────────────────────
