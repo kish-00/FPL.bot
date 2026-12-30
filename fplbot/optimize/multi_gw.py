@@ -403,9 +403,7 @@ def solve_multi_gameweek(
             prev_gw = gw_ids[i - 1]
             ft_available = 1 + ft_rem_1[prev_gw] + ft_rem_2[prev_gw]
 
-        model += (
-            ft_rem_1[gw] + 2 * ft_rem_2[gw] - hit[gw] == ft_available - n_tin
-        )
+        model += ft_rem_1[gw] + 2 * ft_rem_2[gw] - hit[gw] == ft_available - n_tin
         model += ft_rem_1[gw] + 2 * ft_rem_2[gw] <= 2
 
     # ── Objective ───────────────────────────────────────────────────────

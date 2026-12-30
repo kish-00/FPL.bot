@@ -25,6 +25,19 @@ from fplbot.core.models import Player
 from fplbot.data.fetcher import FPLClient, fetch_fixtures, fetch_players
 from fplbot.optimize.single_period import solve_single_period
 
+
+def _safe_element_summary(client: FPLClient, pid: int) -> dict:
+    """Fetch one element summary, defaulting to {} on any failure.
+
+    Extracted into a helper so the call sites (loops over squad/market
+    players) do not trigger PERF203 (try/except inside a loop).
+    """
+    try:
+        return client.get_element_summary(pid)
+    except Exception:
+        return {}
+
+
 # ── draft_agent (legacy: fplbot.agents.draft_agent) ──────────────────────
 
 
@@ -105,16 +118,10 @@ def recommend_transfers(
     summaries: dict[int, dict] = {}
     client = FPLClient()
     for p in current_squad:
-        try:
-            summaries[p.id] = client.get_element_summary(p.id)
-        except Exception:
-            summaries[p.id] = {}
+        summaries[p.id] = _safe_element_summary(client, p.id)
     market_shortlist = sorted(market, key=lambda p: p.form, reverse=True)[:50]
     for p in market_shortlist:
-        try:
-            summaries[p.id] = client.get_element_summary(p.id)
-        except Exception:
-            summaries[p.id] = {}
+        summaries[p.id] = _safe_element_summary(client, p.id)
 
     sells = sell_candidates(current_squad, summaries, matrix, gameweek=gameweek)
     buys = buy_candidates(market, current_squad, summaries, matrix, budget, gameweek=gameweek)
@@ -327,10 +334,7 @@ def recommend_captain(
     summaries: dict[int, dict] = {}
     client = FPLClient()
     for p in starters:
-        try:
-            summaries[p.id] = client.get_element_summary(p.id)
-        except Exception:
-            summaries[p.id] = {}
+        summaries[p.id] = _safe_element_summary(client, p.id)
 
     bootstrap = client.get_bootstrap()
     teams: dict[int, dict] = {}

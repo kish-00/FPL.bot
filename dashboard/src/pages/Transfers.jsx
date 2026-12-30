@@ -65,6 +65,10 @@ export function TransfersPage() {
     try {
       // Build transfer recommendations from the real squad using already-loaded
       // player data — no second bootstrap fetch.
+      const HIT_COST = 4;
+      // Only surface transfers with non-negative net value — a paid transfer
+      // must earn back more than the 4pt hit to be worth recommending.
+      const MIN_NET_GAIN = 0;
       let remainingBank = entry?.bank ?? 0;
       const freeTransfers = entry?.free_transfers ?? 0;
       let transfersUsed = 0;
@@ -77,14 +81,20 @@ export function TransfersPage() {
         );
         samePos.sort((a, b) => (b.ep_next || 0) - (a.ep_next || 0));
 
-        // Pick the best available replacement that isn't already recommended
-        // as a replacement for another outgoing player (no duplicate-ins).
+        // Pick the best available replacement that is both unused as a
+        // replacement for another outgoing player AND affordable. Iterate
+        // candidates instead of skipping the whole outgoing player when the
+        // top xP option is unaffordable — a cheaper alternative may still be
+        // worth recommending.
         let bestIn = null;
+        let bestInCostDelta = 0;
         for (const candidate of samePos) {
-          if (!usedInIds.has(candidate.id)) {
-            bestIn = candidate;
-            break;
-          }
+          if (usedInIds.has(candidate.id)) continue;
+          const costDelta = (candidate.now_cost - out.now_cost) / 10;
+          if (costDelta > remainingBank) continue; // not affordable, try next
+          bestIn = candidate;
+          bestInCostDelta = costDelta;
+          break;
         }
 
         if (!bestIn) continue;
@@ -92,25 +102,30 @@ export function TransfersPage() {
         const xpGain = (bestIn.ep_next || 0) - (out.ep_next || 0);
         if (xpGain <= 0.5) continue;
 
-        const costDelta = (bestIn.now_cost - out.now_cost) / 10;
-        // Affordability: net cumulative cost must not exceed the bank.
-        if (costDelta > remainingBank) continue;
+        // This transfer consumes a free transfer while any remain, otherwise a
+        // -4 hit is charged.
+        const willHit = transfersUsed >= freeTransfers;
+        const netGain = xpGain - (willHit ? HIT_COST : 0);
 
-        // Count against free transfers first; allow paid transfers (hit) once
-        // free transfers are exhausted so the page never returns zero results.
+        // Never surface net-negative hits; only recommend transfers that clear
+        // the hit cost (paid) or add positive value (free).
+        if (netGain <= MIN_NET_GAIN) continue;
+
         transfersUsed += 1;
-        remainingBank -= costDelta;
+        remainingBank -= bestInCostDelta;
         usedInIds.add(bestIn.id);
         recommendations.push({
           player_out: out,
           player_in: bestIn,
           xp_gain: xpGain,
-          cost_delta: costDelta,
-          hit: transfersUsed > freeTransfers,
+          cost_delta: bestInCostDelta,
+          hit: willHit,
+          net_gain: netGain,
         });
       }
 
-      recommendations.sort((a, b) => b.xp_gain - a.xp_gain);
+      // Rank by net value (xP gained minus any hit cost), not raw xP.
+      recommendations.sort((a, b) => b.net_gain - a.net_gain);
       setResult({ recommendations, squad: squadPlayers });
     } catch (err) {
       setError('Transfer optimization failed.');
@@ -340,7 +355,11 @@ export function TransfersPage() {
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right font-bold text-slate-900">
-                      {rec.xp_gain > 0.5 ? 'Strong' : rec.xp_gain > 0 ? 'Good' : 'Marginal'}
+                      {rec.net_gain.toFixed(1)}
+                      <br />
+                      <span className="text-xs text-slate-500 font-normal">
+                        {rec.net_gain >= 2 ? 'Strong' : 'Good'}
+                      </span>
                     </td>
                   </tr>
                 ))}

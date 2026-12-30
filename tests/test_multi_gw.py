@@ -329,7 +329,7 @@ def test_multi_gw_free_transfer_cap_never_exceeds_two() -> None:
     # 3 great replacement MIDs at the same prices.
     squad_ids = {p.id for p in current_squad}
     available_mids = [p for p in players if p.id not in squad_ids and p.position == "MID"][:3]
-    for p, replacement in zip(squad_mids, available_mids):
+    for p, replacement in zip(squad_mids, available_mids, strict=True):
         replacement.ep_next = 10.0
         replacement.price = p.price
         replacement.now_cost = int(replacement.price * 10)

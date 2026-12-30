@@ -458,7 +458,14 @@ async function handleGetEntry(entryId: string, env: Env, requestUrl: URL): Promi
     const latest = current.length ? current[current.length - 1] : null;
     if (latest && typeof latest === "object") {
       bank = Number((latest as Record<string, unknown>).bank ?? 0) / 10;
-      freeTransfers = Number((latest as Record<string, unknown>).free_transfers ?? 1);
+      // /entry/{id}/history/ does NOT expose free_transfers, so reading
+      // latest.free_transfers always fell back to 1. Derive a conservative
+      // FLOOR from transfers made this gameweek (1 free per GW, max 2
+      // rollover). This never overstates the true value but can understate
+      // banked free transfers — treat as a lower bound, not authoritative
+      // (mirrored in fplbot/data/public_picks.py).
+      const eventTransfers = Number((latest as Record<string, unknown>).event_transfers ?? 0) || 0;
+      freeTransfers = Math.max(0, Math.min(2, 1 - eventTransfers));
     }
   } catch {
     // Non-fatal: fall back to defaults.

@@ -47,7 +47,7 @@ class _FakeResp:
 
 def _patch_requests_get(resp: _FakeResp):
     """Patch requests.get to return a fake response (public picks endpoint)."""
-    return patch("fplbot.cli.main.requests.get", lambda url, **kwargs: resp)
+    return patch("fplbot.data.public_picks.requests.get", lambda url, **kwargs: resp)
 
 
 def test_fetch_real_squad_resolves_picks(tmp_path: Path) -> None:
@@ -91,11 +91,90 @@ def test_fetch_real_squad_does_not_apply_past_transfers_to_current_gw(
         return _FakeResp(404, {})
 
     players = [_make_player(i, f"Player{i}", "MID", 5.0) for i in range(1, 16)]
-    with patch("fplbot.cli.main.requests.get", fake_get):
+    with patch("fplbot.data.public_picks.requests.get", fake_get):
         squad, picks_gw = _fetch_real_squad(42, players, gameweek=18)
     assert picks_gw == 18
     assert len(squad) == 15, f"expected 15, got {len(squad)}"
     assert sorted(p.id for p in squad) == sorted(range(1, 16))
+
+
+def test_fetch_real_squad_fallback_applies_only_target_gw_transfers() -> None:
+    """_transfers_for_gameweek fallback: target GW picks 404 → current-event
+    picks resolve; only transfers with event == target_gw apply.
+
+    Transfers in intermediate gameweeks (event != target_gw) are ignored —
+    the public-picks path cannot replay them. Regression coverage for the
+    fallback path (issue: _transfers_for_gameweek has no test).
+    """
+
+    def fake_get(url: str, **kwargs):  # noqa: ARG001
+        if "/event/18/picks/" in url:
+            # Target GW has no picks yet (pre-deadline).
+            return _FakeResp(404, {})
+        if "/event/17/picks/" in url:
+            # Current event picks resolve.
+            return _FakeResp(200, {"picks": [{"element": i} for i in range(1, 16)]})
+        if "/transfers/" in url:
+            # Season history: an event-18 transfer (applies) and an event-16
+            # transfer (intermediate GW, must be ignored).
+            return _FakeResp(
+                200,
+                [
+                    {"event": 18, "element_in": 100, "element_out": 1},
+                    {"event": 16, "element_in": 200, "element_out": 2},
+                ],
+            )
+        if "/history/" in url:
+            return _FakeResp(200, {"current": [{"event": 18, "bank": 120, "event_transfers": 0}]})
+        if url.rstrip("/") == "https://fantasy.premierleague.com/api/entry/42":
+            return _FakeResp(
+                200,
+                {"player_first_name": "Test", "player_last_name": "User", "current_event": 17},
+            )
+        return _FakeResp(404, {})
+
+    # Player 100 (event-18 transfer-in) resolvable; player 200 is not (ignored anyway).
+    players = [_make_player(i, f"Player{i}", "MID", 5.0) for i in range(1, 17)]
+    players.append(_make_player(100, "Player100", "MID", 5.0))
+    with patch("fplbot.data.public_picks.requests.get", fake_get):
+        squad, picks_gw = _fetch_real_squad(42, players, gameweek=18)
+
+    assert picks_gw == 17, f"expected picks_gw 17 (fallback), got {picks_gw}"
+    ids = {p.id for p in squad}
+    assert len(squad) == 15, f"expected 15, got {len(squad)}"
+    # Element 1 transferred out (event-18 applies), element 100 transferred in.
+    assert 1 not in ids, "event-18 transfer-out element 1 should be removed"
+    assert 100 in ids, "event-18 transfer-in element 100 should be added"
+    # Element 2 stays (event-16 intermediate transfer ignored).
+    assert 2 in ids, "event-16 intermediate transfer-out element 2 should be kept"
+
+
+def test_fetch_real_squad_transfers_api_error_non_fatal() -> None:
+    """A failing /entry/{id}/transfers/ call must not break the squad
+    resolution — pending-transfer replay is skipped and picks still resolve."""
+
+    def fake_get(url: str, **kwargs):  # noqa: ARG001
+        if "/event/18/picks/" in url:
+            return _FakeResp(404, {})
+        if "/event/17/picks/" in url:
+            return _FakeResp(200, {"picks": [{"element": i} for i in range(1, 16)]})
+        if "/transfers/" in url:
+            return _FakeResp(502, {})  # downstream error — must be ignored
+        if "/history/" in url:
+            return _FakeResp(200, {"current": [{"event": 18, "bank": 120, "event_transfers": 0}]})
+        if url.rstrip("/") == "https://fantasy.premierleague.com/api/entry/42":
+            return _FakeResp(
+                200,
+                {"player_first_name": "Test", "player_last_name": "User", "current_event": 17},
+            )
+        return _FakeResp(404, {})
+
+    players = [_make_player(i, f"Player{i}", "MID", 5.0) for i in range(1, 16)]
+    with patch("fplbot.data.public_picks.requests.get", fake_get):
+        squad, picks_gw = _fetch_real_squad(42, players, gameweek=18)
+
+    assert picks_gw == 17
+    assert len(squad) == 15
 
 
 def test_fetch_real_squad_non_200_raises(tmp_path: Path) -> None:

@@ -30,6 +30,7 @@ from fplbot.agent.transfer_plan import TransferDecision, plan_transfers
 from fplbot.core.models import Fixture, Player
 from fplbot.data.cache import CacheManager
 from fplbot.data.fetcher import FPLClient, fetch_fixtures, fetch_players
+from fplbot.data.public_picks import fetch_real_squad_state
 
 logger = logging.getLogger(__name__)
 
@@ -194,73 +195,117 @@ class Orchestrator:
             )
 
         # Build the squad: if an authenticated session is available, use the
-        # user's actual picks from /my-team/; otherwise fall back to the
-        # placeholder squad (top 15 players by ep_next from the solver).
+        # user's actual picks from /my-team/. If the session isn't available
+        # (no browser login captured), fall back to the user's REAL squad from
+        # the public /entry/{id}/event/{gw}/picks/ endpoint — no auth needed.
+        # Only when neither is available do we use a placeholder squad, which
+        # the CLI refuses to publish (issue #11).
         if self.entry_id is not None:
+            # ── 1. Authenticated /my-team/ session (real squad + chips) ──
+            # Only attempt /my-team/ when a captured storage_state exists; an
+            # interactive browser login is inappropriate for automated runs,
+            # so skip straight to public picks when no session was captured.
             from fplbot.agent.session_manager import SessionManager
 
             mgr = SessionManager(entry_id=self.entry_id)
+            if mgr.load_storage_state() is None:
+                mgr.close()
+            else:
+                try:
+                    ctx = mgr.ensure_session(headless=True, allow_interactive=False)
+                    my_team = ctx.request.get(
+                        f"{self.client.base_url.rstrip('/')}/my-team/{self.entry_id}/"
+                    )
+                    if my_team.status == 200:
+                        data = my_team.json()
+                        # Extract the user's chosen players from /my-team/.
+                        # FPL /my-team/ uses "element" for the player index.
+                        picks = data.get("picks") or []
+                        picked_ids = {p["element"] for p in picks}
+                        # Resolve picks to Player objects using the players list
+                        # already fetched during orient (Player models with .id).
+                        player_map = {p.id: p for p in players}
+                        actual_squad = [player_map[pid] for pid in picked_ids if pid in player_map]
+
+                        bank, free_transfers, chips = _extract_my_team_state(data, current_gw)
+                        # FPL chip codes map to the title-case names the chip
+                        # agent expects.
+                        chip_name_map = {
+                            "wildcard": "Wildcard",
+                            "freehit": "Free Hit",
+                            "bboost": "Bench Boost",
+                            "3xc": "Triple Captain",
+                        }
+                        chips_remaining = [
+                            chip_name_map.get(c["name"], c["name"])
+                            for c in chips
+                            if not c.get("played", False)
+                        ]
+                        chips_used = [
+                            chip_name_map.get(c["name"], c["name"])
+                            for c in chips
+                            if c.get("played", False)
+                        ]
+
+                        state = {
+                            "gameweek": current_gw,
+                            "deadline": deadline,
+                            "session_available": True,
+                            "squad_source": "my-team",
+                            "squad": actual_squad,
+                            "bank": bank,
+                            "free_transfers": free_transfers,
+                            "chips_remaining": chips_remaining,
+                            "chips_used": chips_used,
+                            "placeholder": False,
+                        }
+                        return state
+                    logger.warning(
+                        "/my-team/ returned %s — falling back to public picks", my_team.status
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "Session failed (entry_id=%s): %s — falling back to public picks",
+                        self.entry_id,
+                        exc,
+                    )
+                finally:
+                    mgr.close()
+
+            # ── 2. Public picks fallback (real squad, no auth) ──
             try:
-                ctx = mgr.ensure_session(headless=True)
-                my_team = ctx.request.get(
-                    f"{self.client.base_url.rstrip('/')}/my-team/{self.entry_id}/"
+                actual_squad, picks_gw, bank, free_transfers = fetch_real_squad_state(
+                    players, self.entry_id, current_gw
                 )
-                if my_team.status == 200:
-                    data = my_team.json()
-                    # Extract the user's chosen players from /my-team/.
-                    # FPL /my-team/ uses "element" for the player index.
-                    picks = data.get("picks") or []
-                    picked_ids = {p["element"] for p in picks}
-                    # Resolve picks to Player objects using the players list
-                    # already fetched during orient (Player models with .id).
-                    player_map = {p.id: p for p in players}
-                    actual_squad = [player_map[pid] for pid in picked_ids if pid in player_map]
-
-                    bank, free_transfers, chips = _extract_my_team_state(data, current_gw)
-                    # FPL chip codes map to the title-case names the chip
-                    # agent expects.
-                    chip_name_map = {
-                        "wildcard": "Wildcard",
-                        "freehit": "Free Hit",
-                        "bboost": "Bench Boost",
-                        "3xc": "Triple Captain",
-                    }
-                    chips_remaining = [
-                        chip_name_map.get(c["name"], c["name"])
-                        for c in chips
-                        if not c.get("played", False)
-                    ]
-                    chips_used = [
-                        chip_name_map.get(c["name"], c["name"])
-                        for c in chips
-                        if c.get("played", False)
-                    ]
-
-                    state = {
-                        "gameweek": current_gw,
-                        "deadline": deadline,
-                        "session_available": True,
-                        "squad": actual_squad,
-                        "bank": bank,
-                        "free_transfers": free_transfers,
-                        "chips_remaining": chips_remaining,
-                        "chips_used": chips_used,
-                        "placeholder": False,
-                    }
-                    return state
             except Exception as exc:
                 logger.warning(
-                    "Session failed (entry_id=%s): %s — falling back to placeholder squad",
+                    "Public picks failed (entry_id=%s): %s — falling back to placeholder squad",
                     self.entry_id,
                     exc,
                 )
-            finally:
-                mgr.close()
+            else:
+                state = {
+                    "gameweek": current_gw,
+                    "deadline": deadline,
+                    "session_available": False,
+                    "squad_source": "public-picks",
+                    "squad": actual_squad,
+                    "bank": bank,
+                    "free_transfers": free_transfers,
+                    # Chips aren't exposed by the public endpoints; unknown
+                    # rather than guessed, so the chip engine holds.
+                    "chips_remaining": [],
+                    "chips_used": [],
+                    "picks_gw": picks_gw,
+                    "placeholder": False,
+                }
+                return state
 
         state = {
             "gameweek": current_gw,
             "deadline": deadline,
             "session_available": False,
+            "squad_source": "placeholder",
             "squad": placeholder,
             "bank": 100.0,
             "free_transfers": 2,
@@ -363,6 +408,7 @@ class Orchestrator:
             chips_remaining=state.get("chips_remaining", []),
         )
         draft.placeholder_squad = state.get("placeholder", False)
+        draft.squad_source = state.get("squad_source", "unknown")
         draft.chips_remaining = state.get("chips_remaining", [])
 
         # --- plan.json (machine-readable) ---
@@ -372,6 +418,7 @@ class Orchestrator:
             "generated_at": _now_iso(),
             "session_available": state["session_available"],
             "placeholder_squad": state.get("placeholder", False),
+            "squad_source": state.get("squad_source", "unknown"),
             "squad_state": {
                 "bank": state["bank"],
                 "free_transfers": state["free_transfers"],
