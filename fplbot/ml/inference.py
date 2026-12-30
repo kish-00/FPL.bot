@@ -11,7 +11,13 @@ import numpy as np
 import pandas as pd
 from loguru import logger
 
-from fplbot.ml.features import build_player_features, get_feature_columns
+from fplbot.ml.features import (
+    build_player_features,
+    get_minutes_feature_columns,
+    get_feature_columns,
+    get_price_change_feature_columns,
+    get_xp_feature_columns,
+)
 from fplbot.ml.models import MinutesModel, PriceChangeModel, XPModel
 
 
@@ -51,12 +57,12 @@ class ModelManager:
     def _extract_features(
         self,
         players_df: pd.DataFrame,
+        feature_cols: list[str],
         fixtures_df: pd.DataFrame | None = None,
         teams_df: pd.DataFrame | None = None,
     ) -> np.ndarray:
-        """Extract feature matrix from player DataFrame."""
+        """Extract feature matrix from player DataFrame using the given columns."""
         df = build_player_features(players_df, fixtures_df, teams_df)
-        feature_cols = get_feature_columns()
         # Ensure all expected feature columns are present (fill missing with 0)
         for col in feature_cols:
             if col not in df.columns:
@@ -73,7 +79,7 @@ class ModelManager:
         """Predict expected points for each player."""
         self._ensure_loaded()
         assert self.xp_model is not None
-        X = self._extract_features(players_df, fixtures_df, teams_df)
+        X = self._extract_features(players_df, get_xp_feature_columns(), fixtures_df, teams_df)
         if self.use_onnx:
             return self.xp_model.predict_onnx(X).flatten()
         return self.xp_model.predict(X).flatten()
@@ -87,7 +93,9 @@ class ModelManager:
         """Predict minutes category for each player."""
         self._ensure_loaded()
         assert self.minutes_model is not None
-        X = self._extract_features(players_df, fixtures_df, teams_df)
+        X = self._extract_features(
+            players_df, get_minutes_feature_columns(), fixtures_df, teams_df
+        )
         if self.use_onnx:
             return self.minutes_model.predict_onnx(X).flatten()
         return self.minutes_model.predict(X).flatten()
@@ -101,7 +109,7 @@ class ModelManager:
         """Predict price change direction (-1=fall, 0=same, 1=rise)."""
         self._ensure_loaded()
         assert self.price_model is not None
-        X = self._extract_features(players_df, fixtures_df, teams_df)
+        X = self._extract_features(players_df, get_price_change_feature_columns(), fixtures_df, teams_df)
         if self.use_onnx:
             return self.price_model.predict_onnx(X).flatten()
         return self.price_model.predict(X).flatten()

@@ -14,7 +14,13 @@ from loguru import logger
 
 from fplbot.data.cloudflare import get_cloudflare_client
 from fplbot.data.fetcher import fetch_players
-from fplbot.ml.features import build_player_features, get_feature_columns
+from fplbot.ml.features import (
+    build_player_features,
+    get_minutes_feature_columns,
+    get_feature_columns,
+    get_price_change_feature_columns,
+    get_xp_feature_columns,
+)
 from fplbot.ml.models import MinutesModel, PriceChangeModel, XPModel
 
 
@@ -82,13 +88,13 @@ def _build_training_data(
     elements_df: pd.DataFrame,
     teams_df: pd.DataFrame,
     fixtures_df: pd.DataFrame,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Build training feature matrices and targets.
+) -> tuple[pd.DataFrame, np.ndarray, np.ndarray, np.ndarray]:
+    """Build training feature DataFrame and targets.
 
     Returns
     -------
-    X : np.ndarray
-        Feature matrix.
+    df : pd.DataFrame
+        Fully built feature DataFrame (all columns present).
     y_xp : np.ndarray
         Expected points target.
     y_minutes : np.ndarray
@@ -97,14 +103,6 @@ def _build_training_data(
         Price change direction target.
     """
     df = build_player_features(elements_df, fixtures_df, teams_df)
-
-    feature_cols = get_feature_columns()
-    # Ensure all expected feature columns are present (fill missing with 0)
-    for col in feature_cols:
-        if col not in df.columns:
-            df[col] = 0.0
-
-    X = df[feature_cols].fillna(0).values.astype(np.float32)
 
     # Target: expected points (use ep_next as proxy for actual points)
     y_xp = df["ep_next"].fillna(0).values.astype(np.float32)
@@ -121,7 +119,17 @@ def _build_training_data(
     price_change = df["cost_change_event"].fillna(0).values
     y_price = np.where(price_change > 0, 1, np.where(price_change < 0, -1, 0))
 
-    return X, y_xp, y_minutes, y_price
+    return df, y_xp, y_minutes, y_price
+
+
+def _model_feature_matrix(
+    df: pd.DataFrame, feature_cols: list[str]
+) -> np.ndarray:
+    """Build an X matrix for a given feature column list, filling missing cols with 0."""
+    for col in feature_cols:
+        if col not in df.columns:
+            df[col] = 0.0
+    return df[feature_cols].fillna(0).values.astype(np.float32)
 
 
 def train_all_models(
@@ -149,12 +157,26 @@ def train_all_models(
     elements_df, teams_df, fixtures_df = _fetch_historical_data()
 
     logger.info("Building training features...")
-    X, y_xp, y_minutes, y_price = _build_training_data(elements_df, teams_df, fixtures_df)
+    df, y_xp, y_minutes, y_price = _build_training_data(elements_df, teams_df, fixtures_df)
+
+    # Per-model feature matrices with leakage-safe column exclusions:
+    #   XPModel        -> base features (ep_next/ep_this already excluded)
+    #   MinutesModel   -> base features MINUS minutes (target is binned minutes)
+    #   PriceChangeModel -> base features (cost_change_* already excluded)
+    xp_cols = get_xp_feature_columns()
+    minutes_cols = get_minutes_feature_columns()
+    price_cols = get_price_change_feature_columns()
+
+    X_xp = _model_feature_matrix(df, xp_cols)
+    X_minutes = _model_feature_matrix(df, minutes_cols)
+    X_price = _model_feature_matrix(df, price_cols)
 
     logger.info(
-        "Training data: {n} samples, {n_features} features",
-        n=len(X),
-        n_features=X.shape[1],
+        "Training data: {n} samples | XP: {xp} features | Minutes: {min} features | Price: {price} features",
+        n=len(df),
+        xp=len(xp_cols),
+        min=len(minutes_cols),
+        price=len(price_cols),
     )
 
     metrics: dict[str, dict[str, float]] = {}
@@ -162,19 +184,19 @@ def train_all_models(
     # Train XP model
     logger.info("Training XPModel...")
     xp_model = XPModel(model_dir=model_dir)
-    metrics["xp"] = xp_model.train(X, y_xp)
+    metrics["xp"] = xp_model.train(X_xp, y_xp)
     xp_model.save(format=save_format)
 
     # Train Minutes model
     logger.info("Training MinutesModel...")
     minutes_model = MinutesModel(model_dir=model_dir)
-    metrics["minutes"] = minutes_model.train(X, y_minutes)
+    metrics["minutes"] = minutes_model.train(X_minutes, y_minutes)
     minutes_model.save(format=save_format)
 
     # Train Price Change model
     logger.info("Training PriceChangeModel...")
     price_model = PriceChangeModel(model_dir=model_dir)
-    metrics["price_change"] = price_model.train(X, y_price)
+    metrics["price_change"] = price_model.train(X_price, y_price)
     price_model.save(format=save_format)
 
     logger.info("All models trained and saved to {model_dir}", model_dir=model_dir)

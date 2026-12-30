@@ -7,7 +7,13 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from fplbot.ml.features import build_player_features, get_feature_columns
+from fplbot.ml.features import (
+    build_player_features,
+    get_feature_columns,
+    get_minutes_feature_columns,
+    get_price_change_feature_columns,
+    get_xp_feature_columns,
+)
 from fplbot.ml.models import MinutesModel, PriceChangeModel, XPModel
 
 
@@ -146,3 +152,51 @@ def test_price_change_model_train_and_predict(tmp_path: Path) -> None:
     preds = model.predict(X[:5])
     assert len(preds) == 5
     assert set(np.unique(preds)).issubset({-1, 0, 1})
+
+
+# ── Leakage regression tests ──────────────────────────────────────────
+
+
+def test_value_ep_not_computed() -> None:
+    """value_ep (ep_next / price) is dead weight and must not be computed."""
+    elements = _make_elements_df()
+    teams = _make_teams_df()
+    df = build_player_features(elements, None, teams)
+    assert "value_ep" not in df.columns, "value_ep must not be a computed column"
+
+
+def test_minutes_excluded_from_minutes_model_features() -> None:
+    """MinutesModel must not see `minutes` (its target is binned minutes)."""
+    cols = get_minutes_feature_columns()
+    assert "minutes" not in cols, "minutes must be excluded from MinutesModel features"
+
+
+def test_minutes_included_in_xp_features() -> None:
+    """XPModel may legitimately use `minutes` as a leading indicator."""
+    cols = get_xp_feature_columns()
+    assert "minutes" in cols, "minutes should be available to XPModel"
+
+
+def test_per_model_feature_sets_differ() -> None:
+    """Each model gets its own feature set; minutes exclusion is MinutesModel-specific."""
+    xp_cols = set(get_xp_feature_columns())
+    min_cols = set(get_minutes_feature_columns())
+    price_cols = set(get_price_change_feature_columns())
+    assert "minutes" in xp_cols
+    assert "minutes" not in min_cols
+    assert "minutes" in price_cols
+    # All three sets share the same non-leaking base minus the per-model exclusion.
+    assert min_cols == xp_cols - {"minutes"}
+    assert price_cols == xp_cols
+
+
+def test_no_leaking_features_in_any_model_set() -> None:
+    """ep_next, ep_this, value_ep, cost_change_event, cost_change_start
+    must not appear in any per-model feature set."""
+    leaking = {"ep_next", "ep_this", "value_ep", "cost_change_event", "cost_change_start"}
+    for cols in (
+        get_xp_feature_columns(),
+        get_minutes_feature_columns(),
+        get_price_change_feature_columns(),
+    ):
+        assert not leaking.intersection(cols), f"leaking feature(s) present: {leaking.intersection(cols)}"

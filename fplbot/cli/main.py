@@ -103,6 +103,26 @@ def _fetch_real_squad(entry_id: int, all_players: list[Player], gameweek: int) -
             )
         return resp.json().get("picks") or []
 
+    def _transfers_latest() -> list[dict]:
+        """Pending transfers already made for the upcoming gameweek.
+
+        The picks endpoint shows the squad *before* pending transfers are
+        applied (pre-deadline). This endpoint surfaces them so the CLI can
+        recommend against the squad the manager will actually have.
+        """
+        url = f"{base}/entry/{entry_id}/transfers/"
+        resp = requests.get(url, headers=headers, timeout=20)
+        if resp.status_code == 404:
+            return []
+        if resp.status_code != 200:
+            return []
+        data = resp.json()
+        if isinstance(data, dict):
+            current = data.get("current") or []
+        else:
+            current = data if isinstance(data, list) else []
+        return [t for t in current if t.get("element_in") and t.get("element_out")]
+
     # ── Try the target gameweek first ──────────────────────────────
     picks = _picks_for(gameweek)
     picks_gw = gameweek
@@ -128,6 +148,19 @@ def _fetch_real_squad(entry_id: int, all_players: list[Player], gameweek: int) -
     picked_ids = {p["element"] for p in picks}
     player_map = {p.id: p for p in all_players}
     actual_squad = [player_map[pid] for pid in picked_ids if pid in player_map]
+
+    # ── Apply pending transfers (transfers-latest) ───────────────────
+    # Remove players transferred out, add players transferred in.
+    for t in _transfers_latest():
+        out_id = t.get("element_out")
+        in_id = t.get("element_in")
+        if out_id and out_id in picked_ids:
+            picked_ids.discard(out_id)
+            actual_squad = [p for p in actual_squad if p.id != out_id]
+        if in_id and in_id in player_map and in_id not in picked_ids:
+            picked_ids.add(in_id)
+            actual_squad.append(player_map[in_id])
+
     if len(actual_squad) < 11:
         msg = f"Only {len(actual_squad)} squad players resolved from {len(picked_ids)} picks"
         raise RuntimeError(msg)

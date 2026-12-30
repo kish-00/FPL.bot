@@ -129,10 +129,10 @@ def build_player_features(
         df["fixture_difficulty"] = 3.0
 
     # Value metrics
+    # ``value_form`` is kept: form/price is a leading value signal that does
+    # not encode the XP target. ``value_ep`` (ep_next / price) was removed:
+    # it directly encodes the ep_next target and is dead weight.
     df["value_form"] = df.apply(lambda r: r["form"] / r["price"] if r["price"] > 0 else 0.0, axis=1)
-    df["value_ep"] = df.apply(
-        lambda r: r["ep_next"] / r["price"] if r["price"] > 0 else 0.0, axis=1
-    )
 
     # Points per 90 minutes
     df["points_per_90"] = df.apply(
@@ -144,7 +144,7 @@ def build_player_features(
 
 
 def get_feature_columns() -> list[str]:
-    """Return the list of feature column names used by the ML models.
+    """Return the shared base feature column names used by the ML models.
 
     ``ep_next`` and ``ep_this`` are deliberately EXCLUDED: they are FPL's own
     expected-points estimates and including them as features while training
@@ -159,6 +159,11 @@ def get_feature_columns() -> list[str]:
     direction target, so giving them to PriceChangeModel would let it echo
     its own label. They are not leading indicators of future points either,
     so dropping them does not hurt XP or Minutes modeling.
+
+    ``minutes`` IS included here because it is a legitimate leading indicator
+    for XP and price-change modeling. It is excluded only for MinutesModel
+    (see get_minutes_feature_columns), since MinutesModel's target is binned
+    minutes — including it would be direct target leakage.
     """
     return [
         "price",
@@ -191,3 +196,34 @@ def get_feature_columns() -> list[str]:
         "value_form",
         "points_per_90",
     ]
+
+
+def get_xp_feature_columns() -> list[str]:
+    """Feature columns for XPModel (target: ep_next).
+
+    Uses the shared base features; ep_next/ep_this are already excluded
+    from the base set, so no further exclusions are needed.
+    """
+    return list(get_feature_columns())
+
+
+def get_minutes_feature_columns() -> list[str]:
+    """Feature columns for MinutesModel (target: binned minutes).
+
+    ``minutes`` is excluded from the base set because it directly encodes
+    the target (MinutesModel predicts a bin of the minutes feature itself).
+    All other base features are legitimate leading indicators of future
+    availability.
+    """
+    base = get_feature_columns()
+    base.remove("minutes")
+    return base
+
+
+def get_price_change_feature_columns() -> list[str]:
+    """Feature columns for PriceChangeModel (target: price change direction).
+
+    Uses the shared base features; cost_change_event/cost_change_start are
+    already excluded from the base set, so no further exclusions are needed.
+    """
+    return list(get_feature_columns())

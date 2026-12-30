@@ -366,6 +366,7 @@ async function handleGetPlan(env: Env): Promise<Response> {
   plan.session_available = sessionAvailable;
   plan.stale = stale;
   if (currentGameweek !== null) plan.current_gameweek = currentGameweek;
+  if (!("chips_remaining" in plan)) plan.chips_remaining = [];
   return corsJson(plan);
 }
 
@@ -383,14 +384,14 @@ async function handlePostPlan(request: Request, env: Env): Promise<Response> {
   } catch {
     return corsJson({ error: "invalid JSON body" }, 400);
   }
-  // Validate plan shape (required keys).
+  // Validate plan shape (required keys). chips_remaining defaults to []
+  // for backward compatibility with older publishers that omit it.
   const requiredPlanKeys = [
     "gameweek",
     "transfers",
     "captain",
     "chip",
     "rationale_summary",
-    "chips_remaining",
   ];
   let ok = true;
   if (typeof body === "object" && body !== null) {
@@ -410,6 +411,9 @@ async function handlePostPlan(request: Request, env: Env): Promise<Response> {
   // Defense in depth: never store an idempotent-skip placeholder as the
   // live plan — a skip must never overwrite a substantive published plan.
   const plan = body as Record<string, unknown>;
+  if (!("chips_remaining" in plan)) {
+    plan.chips_remaining = [];
+  }
   const rationale = String(plan.rationale_summary || "");
   if (/idempotent skip/i.test(rationale)) {
     return corsJson({ error: "refusing to publish an idempotent skip" }, 400);

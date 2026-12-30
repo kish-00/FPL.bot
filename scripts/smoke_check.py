@@ -11,15 +11,17 @@ Checks:
   2. Headless render: #root has children after load (catches blank homepage
      caused by useNavigate-class crashes inside the browser)
   3. JS bundle referenced in HTML returns 200
-  4. Dashboard domain /api/entry/<id> parses as JSON (catches SPA fallback
-     serving index.html instead of the API proxy)
-  5. Worker /api/health returns 200 JSON
-  6. Worker /api/entry/<id> returns 200 JSON with squad_size > 0
-  7. Worker /api/plan returns 200 with chips_remaining (warning until a
+  4. Worker /api/health returns 200 JSON
+  5. Worker /api/entry/<id> returns 200 JSON with squad_size > 0
+  6. Worker /api/plan returns 200 with chips_remaining (warning until a
      plan has been published, strict after)
 
 Usage:
     python scripts/smoke_check.py [--dashboard-url URL] [--worker-url URL]
+
+Defaults target the canonical production dashboard
+(https://fplbot-dashboard.fpl-bot.workers.dev) and Worker
+(https://fplbot-data-pipeline.fpl-bot.workers.dev).
 """
 
 from __future__ import annotations
@@ -183,7 +185,7 @@ def smoke_check(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Smoke check the deployed FPL.bot dashboard + Worker")
-    parser.add_argument("--dashboard-url", default="https://da32f83b.fplbot-dashboard.pages.dev")
+    parser.add_argument("--dashboard-url", default="https://fplbot-dashboard.fpl-bot.workers.dev")
     parser.add_argument("--worker-url", default="https://fplbot-data-pipeline.fpl-bot.workers.dev")
     parser.add_argument("--entry-id", type=int, default=123)
     args = parser.parse_args(argv)

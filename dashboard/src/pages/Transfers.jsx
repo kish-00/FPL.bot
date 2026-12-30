@@ -10,6 +10,7 @@ export function TransfersPage() {
   const [entryId, setEntryId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [entryLoading, setEntryLoading] = useState(true);
+  const [optimizing, setOptimizing] = useState(false);
   const [error, setError] = useState(null);
   const [result, setResult] = useState(null);
 
@@ -41,11 +42,7 @@ export function TransfersPage() {
   useEffect(() => {
     if (!entryId) return;
     setEntryLoading(true);
-    fetch(`${api.workerUrl}/api/entry/${entryId}`)
-      .then((r) => {
-        if (!r.ok) throw new Error(`Entry ${entryId} not found`);
-        return r.json();
-      })
+    api.entry(entryId)
       .then((data) => {
         setEntry(data);
         setEntryLoading(false);
@@ -64,32 +61,58 @@ export function TransfersPage() {
       setError('Look up an entry first (Home → Look Up an Entry).');
       return;
     }
-    setLoading(true);
+    setOptimizing(true);
     try {
       // Build transfer recommendations from the real squad using already-loaded
       // player data — no second bootstrap fetch.
+      const bank = entry?.bank ?? 0;
+      const freeTransfers = entry?.free_transfers ?? 0;
+      const usedInIds = new Set();
       const recommendations = [];
+
       for (const out of squadPlayers) {
+        // Respect free transfers: stop once we've used them all.
+        if (recommendations.length >= freeTransfers) break;
+
         const samePos = players.filter(
           (p) => p.element_type === out.element_type && p.id !== out.id && !squadIds.includes(p.id)
         );
         samePos.sort((a, b) => (b.ep_next || 0) - (a.ep_next || 0));
-        const bestIn = samePos[0];
-        if (bestIn && (bestIn.ep_next || 0) > (out.ep_next || 0) + 0.5) {
-          recommendations.push({
-            player_out: out,
-            player_in: bestIn,
-            xp_gain: (bestIn.ep_next || 0) - (out.ep_next || 0),
-            cost_delta: (bestIn.now_cost - out.now_cost) / 10,
-          });
+
+        // Pick the best available replacement that isn't already recommended
+        // as a replacement for another outgoing player (no duplicate-ins).
+        let bestIn = null;
+        for (const candidate of samePos) {
+          if (!usedInIds.has(candidate.id)) {
+            bestIn = candidate;
+            break;
+          }
         }
+
+        if (!bestIn) continue;
+
+        const xpGain = (bestIn.ep_next || 0) - (out.ep_next || 0);
+        if (xpGain <= 0.5) continue;
+
+        const costDelta = (bestIn.now_cost - out.now_cost) / 10;
+        // Affordability: net cost must not exceed the bank.
+        if (costDelta > bank) continue;
+
+        usedInIds.add(bestIn.id);
+        recommendations.push({
+          player_out: out,
+          player_in: bestIn,
+          xp_gain: xpGain,
+          cost_delta: costDelta,
+        });
       }
+
       recommendations.sort((a, b) => b.xp_gain - a.xp_gain);
       setResult({ recommendations, squad: squadPlayers });
-      setLoading(false);
     } catch (err) {
       setError('Transfer optimization failed.');
-      setLoading(false);
+    } finally {
+      setOptimizing(false);
     }
   };
 
@@ -167,14 +190,19 @@ export function TransfersPage() {
           <h1 className="text-3xl font-bold text-slate-900">Transfer Recommender</h1>
           <p className="text-slate-600 mt-1">
             Real squad for entry #{entryId} — {entry.player_name}
+            {entry.bank != null && entry.free_transfers != null ? (
+              <span className="text-xs text-muted ml-2">
+                (£{entry.bank.toFixed(1)}m bank · {entry.free_transfers} free transfer{entry.free_transfers !== 1 ? 's' : ''})
+              </span>
+            ) : null}
           </p>
         </div>
         <button
           onClick={handleOptimize}
-          disabled={loading || !squadPlayers.length}
+          disabled={optimizing || !squadPlayers.length}
           className="btn-primary"
         >
-          {loading ? (
+          {optimizing ? (
             <>
               <Loader className="w-4 h-4 animate-spin mr-2" />
               Analyzing…
@@ -212,7 +240,7 @@ export function TransfersPage() {
                     className="border-b border-slate-100 hover:bg-slate-50 transition-colors"
                   >
                     <td className="px-4 py-3">
-                      <span className={positionColor(p.position)} className="font-medium">
+                      <span className={`${positionColor(p.position)} font-medium`}>
                         {p.web_name}
                       </span>
                     </td>
