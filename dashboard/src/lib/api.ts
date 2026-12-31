@@ -32,7 +32,6 @@ export const api = {
   priceChanges: () => request('/api/price-changes'),
   plan: () => request('/api/plan'),
   entry: (id: number | string) => request(`/api/entry/${id}`),
-  xg: () => request('/api/xg'),
 };
 
 export { WORKER_URL };
