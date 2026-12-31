@@ -110,19 +110,27 @@ def fetch_real_squad_state(
     # transfers (1 free per GW, max 2 rollover). This never overstates the
     # true value but can understate banked free transfers — treat as a lower
     # bound, never as authoritative (mirrored in src/index.ts).
-    bank, free_transfers = 100.0, 2
+    bank = None
+    free_transfers = None
     try:
         history = _get(f"{FPL_API_BASE}/entry/{entry_id}/history/")
         current = history.get("current") if isinstance(history, dict) else history
         current = current if isinstance(current, list) else []
         latest = current[-1] if current else None
         if isinstance(latest, dict):
-            bank = float(latest.get("bank", 0) or 0) / 10.0
+            bank_value = latest.get("bank", 0) or 0
+            bank = float(bank_value) / 10.0
             event_transfers = int(latest.get("event_transfers", 0) or 0)
             free_transfers = max(0, min(2, 1 - event_transfers))
     except Exception:
-        # Non-fatal: fall back to conservative defaults.
+        # Non-fatal fetch failure; bank/free_transfers stay None and raise below.
         pass
+
+    if bank is None:
+        raise RuntimeError(
+            f"Cannot resolve bank for entry {entry_id}: entry history unavailable "
+            "(no authentication cookies on the public path)"
+        )
 
     # ── Resolve picks to Player objects ──
     picked_ids = {p["element"] for p in picks}
@@ -133,6 +141,7 @@ def fetch_real_squad_state(
     # Picks already reflect every transfer up to and including picks_gw.
     # Only on the fallback path (picks_gw < gameweek) do we need to apply
     # transfers made between picks_gw and the target gameweek.
+    pending_applied = 0
     if picks_gw != gameweek:
         try:
             pending = _transfers_for_gameweek(entry_id, gameweek)
@@ -146,14 +155,25 @@ def fetch_real_squad_state(
         for t in pending:
             out_id = t.get("element_out")
             in_id = t.get("element_in")
+            applied = False
             if out_id and out_id in picked_ids:
                 picked_ids.discard(out_id)
                 actual_squad = [p for p in actual_squad if p.id != out_id]
+                applied = True
             if in_id and in_id in player_map and in_id not in picked_ids:
                 picked_ids.add(in_id)
                 actual_squad.append(player_map[in_id])
+                applied = True
+            if applied:
+                pending_applied += 1
 
-    if len(actual_squad) < 11:
-        msg = f"Only {len(actual_squad)} squad players resolved from {len(picked_ids)} picks"
+    # Pending transfers already replayed consume free transfers 1-for-1, so a
+    # manager who already made a pre-deadline move isn't advised a "free"
+    # transfer that will actually cost −4.
+    if free_transfers is not None:
+        free_transfers = max(0, free_transfers - pending_applied)
+
+    if len(actual_squad) != 15:
+        msg = f"Resolved squad has {len(actual_squad)} players, expected 15 (from {len(picked_ids)} picks)"
         raise RuntimeError(msg)
     return actual_squad, picks_gw, bank, free_transfers
