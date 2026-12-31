@@ -52,15 +52,30 @@ def _patch_requests_get(resp: _FakeResp):
 
 def test_fetch_real_squad_resolves_picks(tmp_path: Path) -> None:
     """_fetch_real_squad resolves public picks endpoint picks to Player objects."""
-    resp = _FakeResp(
-        200,
-        {"picks": [{"element": i} for i in range(1, 12)]},
-    )
-    players = [_make_player(i, f"Player{i}", "MID", 5.0) for i in range(1, 12)]
-    with _patch_requests_get(resp):
-        squad, _ = _fetch_real_squad(42, players, gameweek=1)
-    assert len(squad) == 11
-    assert [p.web_name for p in squad] == [f"Player{i}" for i in range(1, 12)]
+
+    def fake_get(url: str, **kwargs):  # noqa: ARG001
+        if "/event/1/picks/" in url:
+            return _FakeResp(
+                200,
+                {"picks": [{"element": i} for i in range(1, 16)]},
+            )
+        if "/history/" in url:
+            return _FakeResp(
+                200,
+                {"current": [{"event": 1, "bank": 120, "event_transfers": 0}]},
+            )
+        if url.rstrip("/") == "https://fantasy.premierleague.com/api/entry/42":
+            return _FakeResp(
+                200,
+                {"player_first_name": "Test", "player_last_name": "User", "current_event": 1},
+            )
+        return _FakeResp(404, {})
+
+    players = [_make_player(i, f"Player{i}", "MID", 5.0) for i in range(1, 16)]
+    with patch("fplbot.data.public_picks.requests.get", fake_get):
+        squad, _, _, _ = _fetch_real_squad(42, players, gameweek=1)
+    assert len(squad) == 15
+    assert [p.web_name for p in squad] == [f"Player{i}" for i in range(1, 16)]
 
 
 def test_fetch_real_squad_does_not_apply_past_transfers_to_current_gw(
@@ -88,11 +103,13 @@ def test_fetch_real_squad_does_not_apply_past_transfers_to_current_gw(
                     {"event": 17, "element_in": 200, "element_out": 2},
                 ],
             )
+        if "/history/" in url:
+            return _FakeResp(200, {"current": [{"event": 18, "bank": 120, "event_transfers": 0}]})
         return _FakeResp(404, {})
 
     players = [_make_player(i, f"Player{i}", "MID", 5.0) for i in range(1, 16)]
     with patch("fplbot.data.public_picks.requests.get", fake_get):
-        squad, picks_gw = _fetch_real_squad(42, players, gameweek=18)
+        squad, picks_gw, _, _ = _fetch_real_squad(42, players, gameweek=18)
     assert picks_gw == 18
     assert len(squad) == 15, f"expected 15, got {len(squad)}"
     assert sorted(p.id for p in squad) == sorted(range(1, 16))
@@ -137,7 +154,7 @@ def test_fetch_real_squad_fallback_applies_only_target_gw_transfers() -> None:
     players = [_make_player(i, f"Player{i}", "MID", 5.0) for i in range(1, 17)]
     players.append(_make_player(100, "Player100", "MID", 5.0))
     with patch("fplbot.data.public_picks.requests.get", fake_get):
-        squad, picks_gw = _fetch_real_squad(42, players, gameweek=18)
+        squad, picks_gw, _, _ = _fetch_real_squad(42, players, gameweek=18)
 
     assert picks_gw == 17, f"expected picks_gw 17 (fallback), got {picks_gw}"
     ids = {p.id for p in squad}
@@ -171,7 +188,7 @@ def test_fetch_real_squad_transfers_api_error_non_fatal() -> None:
 
     players = [_make_player(i, f"Player{i}", "MID", 5.0) for i in range(1, 16)]
     with patch("fplbot.data.public_picks.requests.get", fake_get):
-        squad, picks_gw = _fetch_real_squad(42, players, gameweek=18)
+        squad, picks_gw, _, _ = _fetch_real_squad(42, players, gameweek=18)
 
     assert picks_gw == 17
     assert len(squad) == 15
