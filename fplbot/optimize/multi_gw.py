@@ -139,6 +139,7 @@ def solve_multi_gameweek(
     players: list[Player] | None = None,
     max_pool: int = 200,
     use_ml: bool = False,
+    starting_ft: int = 1,
 ) -> MultiGWResult:
     """Solve the multi-gameweek squad planning problem with chips and transfers.
 
@@ -163,6 +164,11 @@ def solve_multi_gameweek(
         Maximum player pool size for solver performance.
     use_ml : bool
         If True, use ML model predictions instead of FPL's ep_next.
+    starting_ft : int
+        Free transfers available in the first gameweek (0, 1, or 2). Banked
+        free transfers carry over between gameweeks (1 new per GW, rolling
+        max 2) and are modelled with weighted binaries so banked-2 never
+        counts as 3 phantom free transfers.
 
     Returns
     -------
@@ -171,6 +177,9 @@ def solve_multi_gameweek(
     """
     if available_chips is None:
         available_chips = list(ALL_CHIPS)
+
+    if starting_ft not in (0, 1, 2):
+        raise ValueError(f"starting_ft must be 0, 1, or 2, got {starting_ft}")
 
     t0 = time.time()
 
@@ -395,12 +404,17 @@ def solve_multi_gameweek(
         # free transfers) cost 4 points each.
         # ft_available[1] = starting_ft; ft_available[gw] = 1 + ft_rem[gw-1]
         # (carry over + 1 new; max 2 is enforced by the cap on ft_rem below).
+        # ft_available[1] = starting_ft; ft_available[gw] = min(2, ft_rem[gw-1] + 1)
+        # (one new free transfer per GW, rolling max 2 — banked-2 is 2 available,
+        # never 3 phantom free transfers). ft_rem is encoded as two binaries with
+        # weighted value ft_rem_1 + 2*ft_rem_2 (0, 1, or 2).
         # Equality: ft_rem[gw] - hit[gw] == ft_available[gw] - n_tin[gw]
         if i == 0:
-            starting_ft = 1
             ft_available = starting_ft
         else:
             prev_gw = gw_ids[i - 1]
+            # ft_rem_1 + ft_rem_2 is 1 iff carry_over > 0, so
+            # 1 + ft_rem_1 + ft_rem_2 == min(2, carry_over + 1).
             ft_available = 1 + ft_rem_1[prev_gw] + ft_rem_2[prev_gw]
 
         model += ft_rem_1[gw] + 2 * ft_rem_2[gw] - hit[gw] == ft_available - n_tin
