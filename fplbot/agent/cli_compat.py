@@ -97,11 +97,18 @@ def recommend_transfers(
     gameweek: int,
     budget: float = 100.0,
     max_transfers: int = 2,
+    bank: float | None = None,
+    free_transfers: int | None = None,
 ) -> dict[str, Any]:
     """Recommend transfers for a gameweek.
 
     Same return shape as the old ``fplbot.agents.transfer_agent.recommend_transfers``.
     Delegates to ``plan_transfers`` + ``solve_week`` from the singular stack.
+
+    ``bank`` and ``free_transfers`` default conservatively (£0.0m and 1) so the
+    caller never fabricates a bank or banked free transfers; pass the values
+    derived from :func:`fplbot.data.public_picks.fetch_real_squad_state` for a
+    real entry.
     """
     players = fetch_players()
     fixtures = fetch_fixtures()
@@ -109,6 +116,11 @@ def recommend_transfers(
 
     squad_ids = {p.id for p in current_squad}
     market = [p for p in players if p.id not in squad_ids]
+
+    # Conservative defaults: spend only what the entry actually has (funded by
+    # sale proceeds), and never assume a banked second free transfer.
+    resolved_bank = 0.0 if bank is None else bank
+    resolved_ft = 1 if free_transfers is None else free_transfers
 
     # Element summaries for form index. Squad summaries are needed for sell
     # scoring; market summaries for a shortlist are needed for buy scoring.
@@ -124,12 +136,12 @@ def recommend_transfers(
         summaries[p.id] = _safe_element_summary(client, p.id)
 
     sells = sell_candidates(current_squad, summaries, matrix, gameweek=gameweek)
-    buys = buy_candidates(market, current_squad, summaries, matrix, budget, gameweek=gameweek)
+    buys = buy_candidates(market, current_squad, summaries, matrix, resolved_bank, gameweek=gameweek)
 
     decision = plan_transfers(
         squad=current_squad,
-        bank=budget,
-        free_transfers=2,
+        bank=resolved_bank,
+        free_transfers=resolved_ft,
         sells=sells[:max_transfers],
         buys=buys[:max_transfers],
         matrix=matrix,

@@ -84,22 +84,22 @@ def _fetch_real_squad(
     entry_id: int,
     all_players: list[Player],
     gameweek: int,
-) -> tuple[list[Player], int]:
+) -> tuple[list[Player], int, float, int]:
     """Resolve the real entry squad from public picks (no auth required).
 
-    Thin wrapper around :func:`fplbot.data.public_picks.fetch_real_squad_state`
-    that returns only ``(squad, picks_gw)`` for callers that don't need the
-    derived bank / free transfers.
+    Thin wrapper around :func:`fplbot.data.public_picks.fetch_real_squad_state`.
+    Returns ``(squad, picks_gw, bank, free_transfers)`` so callers can use the
+    derived bank / free transfers instead of fabricating them.
     """
-    squad, picks_gw, _bank, _free_transfers = fetch_real_squad_state(
+    squad, picks_gw, bank, free_transfers = fetch_real_squad_state(
         all_players, entry_id, gameweek
     )
-    return squad, picks_gw
+    return squad, picks_gw, bank, free_transfers
 
 
 def _squad_for_entry(
     entry_id: int, all_players: list[Player], gameweek: int
-) -> tuple[list[Player], int]:
+) -> tuple[list[Player], int, float, int]:
     """Fetch the real entry squad for a gameweek from the public FPL picks endpoint.
 
     Tries the target gameweek's picks first; falls back to the entry's
@@ -110,10 +110,10 @@ def _squad_for_entry(
 
     Returns
     -------
-    (squad, picks_gw) : tuple[list[Player], int]
+    (squad, picks_gw, bank, free_transfers)
     """
     try:
-        squad, picks_gw, _bank, _free_transfers = fetch_real_squad_state(
+        squad, picks_gw, bank, free_transfers = fetch_real_squad_state(
             all_players, entry_id, gameweek
         )
     except Exception as exc:
@@ -123,7 +123,7 @@ def _squad_for_entry(
             f"(degrades gracefully with a placeholder-squad warning)."
         )
         raise typer.Exit(code=1) from exc
-    return squad, picks_gw
+    return squad, picks_gw, bank, free_transfers
 
 
 @app.command()
@@ -144,12 +144,16 @@ def transfers(
     # entry_id is required above; use the real entry squad. _squad_for_entry
     # exits with a clear message if authentication fails (no phantom squad).
     players = fetch_players()
-    current_squad, picks_gw = _squad_for_entry(entry_id, players, gameweek)
+    current_squad, picks_gw, bank, free_transfers = _squad_for_entry(
+        entry_id, players, gameweek
+    )
     console.print(f"  Squad from GW {picks_gw} picks")
     result = recommend_transfers(
         current_squad=current_squad,
         gameweek=gameweek,
         max_transfers=max_transfers,
+        bank=bank,
+        free_transfers=free_transfers,
     )
 
     console.print(f"\n[bold]Gameweek:[/bold] {result['gameweek']}")
@@ -216,7 +220,9 @@ def captain(
     # personal to the entry instead of game-wide. _squad_for_entry exits with
     # a clear message if authentication fails (no phantom squad).
     players = fetch_players()
-    current_squad, picks_gw = _squad_for_entry(entry_id, players, gameweek)
+    current_squad, picks_gw, _bank, _free_transfers = _squad_for_entry(
+        entry_id, players, gameweek
+    )
     console.print(f"  Squad from GW {picks_gw} picks")
 
     result = recommend_captain(gameweek=gameweek, current_squad=current_squad)
@@ -269,12 +275,16 @@ def full(
     from fplbot.data.fetcher import fetch_players
 
     players = fetch_players()
-    current_squad, picks_gw = _squad_for_entry(entry_id, players, gameweek)
+    current_squad, picks_gw, bank, free_transfers = _squad_for_entry(
+        entry_id, players, gameweek
+    )
     console.print(f"  Squad from GW {picks_gw} picks")
     transfer_result = recommend_transfers(
         current_squad=current_squad,
         gameweek=gameweek,
         max_transfers=2,
+        bank=bank,
+        free_transfers=free_transfers,
     )
     console.print(
         f"  {len(transfer_result['transfers_in'])} IN / {len(transfer_result['transfers_out'])} OUT"
