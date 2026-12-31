@@ -427,6 +427,7 @@ def plan(
             console.print("[green]Plan published to public Worker (/api/plan).[/green]")
         except Exception as exc:
             console.print(f"[red]Publish failed: {exc}[/red]")
+            raise typer.Exit(code=1) from exc
 
 
 @agent_app.command()
