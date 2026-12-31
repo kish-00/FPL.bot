@@ -30,17 +30,31 @@ jobs:
       - name: Run the FPL agent and publish the plan
         env:
           FPL_ENTRY_ID: ${{ secrets.FPL_ENTRY_ID }}
+          FPLBOT_PUBLISH_URL: ${{ secrets.FPLBOT_PUBLISH_URL }}
           FPLBOT_API_TOKEN: ${{ secrets.FPLBOT_API_TOKEN }}
         run: |
+          ARGS=""
           if [ -n "${FPL_ENTRY_ID}" ]; then
-            python -m fplbot.cli.main agent plan --entry-id "${FPL_ENTRY_ID}" --confirm
+            ARGS="--entry-id ${FPL_ENTRY_ID}"
+          fi
+          # Only publish (--confirm) when a real squad and the publish
+          # endpoint are configured. The CLI refuses to publish a
+          # placeholder-squad plan (issue #11) and exits 1 without
+          # FPLBOT_PUBLISH_URL/FPLBOT_API_TOKEN, so confirming without
+          # them just fails the scheduled run. Degrade to dry-run —
+          # plan computed, nothing published — until the secrets are set.
+          if [ -n "${FPL_ENTRY_ID}" ] && [ -n "${FPLBOT_PUBLISH_URL}" ] && [ -n "${FPLBOT_API_TOKEN}" ]; then
+            python -m fplbot.cli.main agent plan ${ARGS} --confirm
           else
-            python -m fplbot.cli.main agent plan --confirm
+            echo "::warning::Publish config incomplete (FPL_ENTRY_ID, FPLBOT_PUBLISH_URL and FPLBOT_API_TOKEN secrets) — running dry-run; the plan will not be published. Set the missing repository secrets to enable publishing."
+            python -m fplbot.cli.main agent plan ${ARGS}
           fi
 
       - name: Upload plan artifacts
+        if: always()
         uses: actions/upload-artifact@v4
         with:
+          if-no-files-found: warn
           name: fplbot-plan
           path: |
             data/plan.json
