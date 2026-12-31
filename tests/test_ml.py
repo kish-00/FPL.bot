@@ -201,3 +201,25 @@ def test_no_leaking_features_in_any_model_set() -> None:
     ):
         leaking_found = leaking.intersection(cols)
         assert not leaking_found, f"leaking feature(s) present: {leaking_found}"
+
+
+def test_per_model_feature_columns_metadata() -> None:
+    """Each model exposes feature_columns matching its getter.
+
+    XPModel and PriceChangeModel: 29 columns equal to get_xp_feature_columns()
+    / get_price_change_feature_columns(). MinutesModel: 28 columns equal to
+    get_minutes_feature_columns() (the base set minus "minutes").
+    """
+    xp = XPModel()
+    minutes = MinutesModel()
+    price = PriceChangeModel()
+
+    assert list(xp.feature_columns) == get_xp_feature_columns()
+    assert len(xp.feature_columns) == 29
+    assert list(minutes.feature_columns) == get_minutes_feature_columns()
+    assert len(minutes.feature_columns) == 28
+    assert "minutes" not in minutes.feature_columns
+    assert list(price.feature_columns) == get_price_change_feature_columns()
+    assert len(price.feature_columns) == 29
+    # XP and PriceChange share the same feature set.
+    assert list(xp.feature_columns) == list(price.feature_columns)

@@ -14,11 +14,17 @@ import os
 
 import requests
 import typer
+from dotenv import load_dotenv
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
 from fplbot.core.models import Player
+from fplbot.data.public_picks import fetch_real_squad_state
+
+# Load .env so publish env vars (FPLBOT_PUBLISH_URL, FPLBOT_API_TOKEN) are
+# available via os.environ.get() even when not exported in the shell.
+load_dotenv()
 
 app = typer.Typer(
     name="fplbot",
@@ -78,108 +84,22 @@ def _fetch_real_squad(
     entry_id: int,
     all_players: list[Player],
     gameweek: int,
-) -> tuple[list[Player], int]:
-    """Read picks from the public /entry/{id}/event/{gw}/picks/ endpoint
-    and resolve them to Player objects.
+) -> tuple[list[Player], int, float, int]:
+    """Resolve the real entry squad from public picks (no auth required).
 
-    Tries the target gameweek first; if that has no picks yet (future GW),
-    falls back to the entry's current_event picks (latest completed GW).
-    Requires no authentication cookies (issue #11 — never fabricate a phantom squad).
-
-    Returns
-    -------
-    (squad, picks_gw) : tuple[list[Player], int]
-        The resolved squad and the gameweek whose picks were used.
+    Thin wrapper around :func:`fplbot.data.public_picks.fetch_real_squad_state`.
+    Returns ``(squad, picks_gw, bank, free_transfers)`` so callers can use the
+    derived bank / free transfers instead of fabricating them.
     """
-    import requests
-
-    base = "https://fantasy.premierleague.com/api"
-    headers = {"Accept": "application/json", "User-Agent": "fplbot/0.1.0"}
-
-    def _picks_for(gw: int) -> list[dict]:
-        url = f"{base}/entry/{entry_id}/event/{gw}/picks/"
-        resp = requests.get(url, headers=headers, timeout=20)
-        if resp.status_code == 404:
-            return []
-        if resp.status_code != 200:
-            raise RuntimeError(
-                f"/entry/{entry_id}/event/{gw}/picks/ returned HTTP {resp.status_code}"
-            )
-        return resp.json().get("picks") or []
-
-    def _transfers_for_gameweek(gw: int) -> list[dict]:
-        """Transfers already made for a specific gameweek.
-
-        /entry/{id}/transfers/ returns the full season history. We only
-        want transfers whose event is ``gw`` — those are pending transfers
-        made pre-deadline that aren't yet reflected in any GW's picks.
-        Only consulted on the fallback path (target GW has no picks yet).
-        """
-        url = f"{base}/entry/{entry_id}/transfers/"
-        resp = requests.get(url, headers=headers, timeout=20)
-        if resp.status_code != 200:
-            return []
-        data = resp.json()
-        if isinstance(data, dict):
-            current = data.get("current") or []
-        else:
-            current = data if isinstance(data, list) else []
-        return [
-            t
-            for t in current
-            if t.get("element_in") and t.get("element_out") and t.get("event") == gw
-        ]
-
-    # ── Try the target gameweek first ──────────────────────────────
-    picks = _picks_for(gameweek)
-    picks_gw = gameweek
-
-    # ── Fall back to the entry's current event (latest completed GW) ──
-    if not picks:
-        try:
-            entry_resp = requests.get(f"{base}/entry/{entry_id}/", headers=headers, timeout=20)
-            if entry_resp.status_code == 200:
-                current_event = entry_resp.json().get("current_event")
-                if current_event and current_event != gameweek:
-                    picks = _picks_for(current_event)
-                    picks_gw = current_event
-        except Exception:
-            # Entry info unavailable — fall through with whatever picks we have.
-            pass
-
-    if not picks:
-        raise RuntimeError(
-            f"No picks found for entry {entry_id} at GW {gameweek} or current event"
-        )
-
-    picked_ids = {p["element"] for p in picks}
-    player_map = {p.id: p for p in all_players}
-    actual_squad = [player_map[pid] for pid in picked_ids if pid in player_map]
-
-    # ── Apply pending transfers for the target gameweek ───────────────
-    # Picks already reflect every transfer up to and including picks_gw.
-    # Only on the fallback path (picks_gw < gameweek) do we need to apply
-    # transfers made between picks_gw and the target gameweek.
-    if picks_gw != gameweek:
-        for t in _transfers_for_gameweek(gameweek):
-            out_id = t.get("element_out")
-            in_id = t.get("element_in")
-            if out_id and out_id in picked_ids:
-                picked_ids.discard(out_id)
-                actual_squad = [p for p in actual_squad if p.id != out_id]
-            if in_id and in_id in player_map and in_id not in picked_ids:
-                picked_ids.add(in_id)
-                actual_squad.append(player_map[in_id])
-
-    if len(actual_squad) < 11:
-        msg = f"Only {len(actual_squad)} squad players resolved from {len(picked_ids)} picks"
-        raise RuntimeError(msg)
-    return actual_squad, picks_gw
+    squad, picks_gw, bank, free_transfers = fetch_real_squad_state(
+        all_players, entry_id, gameweek
+    )
+    return squad, picks_gw, bank, free_transfers
 
 
 def _squad_for_entry(
     entry_id: int, all_players: list[Player], gameweek: int
-) -> tuple[list[Player], int]:
+) -> tuple[list[Player], int, float, int]:
     """Fetch the real entry squad for a gameweek from the public FPL picks endpoint.
 
     Tries the target gameweek's picks first; falls back to the entry's
@@ -190,10 +110,12 @@ def _squad_for_entry(
 
     Returns
     -------
-    (squad, picks_gw) : tuple[list[Player], int]
+    (squad, picks_gw, bank, free_transfers)
     """
     try:
-        return _fetch_real_squad(entry_id, all_players, gameweek)
+        squad, picks_gw, bank, free_transfers = fetch_real_squad_state(
+            all_players, entry_id, gameweek
+        )
     except Exception as exc:
         console.print(
             f"[red]Could not fetch real squad for entry {entry_id}: {exc}[/red]\n"
@@ -201,6 +123,7 @@ def _squad_for_entry(
             f"(degrades gracefully with a placeholder-squad warning)."
         )
         raise typer.Exit(code=1) from exc
+    return squad, picks_gw, bank, free_transfers
 
 
 @app.command()
@@ -221,12 +144,16 @@ def transfers(
     # entry_id is required above; use the real entry squad. _squad_for_entry
     # exits with a clear message if authentication fails (no phantom squad).
     players = fetch_players()
-    current_squad, picks_gw = _squad_for_entry(entry_id, players, gameweek)
+    current_squad, picks_gw, bank, free_transfers = _squad_for_entry(
+        entry_id, players, gameweek
+    )
     console.print(f"  Squad from GW {picks_gw} picks")
     result = recommend_transfers(
         current_squad=current_squad,
         gameweek=gameweek,
         max_transfers=max_transfers,
+        bank=bank,
+        free_transfers=free_transfers,
     )
 
     console.print(f"\n[bold]Gameweek:[/bold] {result['gameweek']}")
@@ -259,9 +186,7 @@ def chips() -> None:
     gameweeks = fetch_gameweeks()
     current_gw = next((gw.id for gw in gameweeks if gw.is_current), 1)
 
-    console.print(
-        f"[bold green]Analyzing chip timing across GW{current_gw}–38...[/bold green]"
-    )
+    console.print(f"[bold green]Analyzing chip timing across GW{current_gw}–38...[/bold green]")
     result = optimize_chip_timing(current_gw=current_gw)
 
     overall = result.get("overall_recommendation", {})
@@ -295,7 +220,9 @@ def captain(
     # personal to the entry instead of game-wide. _squad_for_entry exits with
     # a clear message if authentication fails (no phantom squad).
     players = fetch_players()
-    current_squad, picks_gw = _squad_for_entry(entry_id, players, gameweek)
+    current_squad, picks_gw, _bank, _free_transfers = _squad_for_entry(
+        entry_id, players, gameweek
+    )
     console.print(f"  Squad from GW {picks_gw} picks")
 
     result = recommend_captain(gameweek=gameweek, current_squad=current_squad)
@@ -348,12 +275,16 @@ def full(
     from fplbot.data.fetcher import fetch_players
 
     players = fetch_players()
-    current_squad, picks_gw = _squad_for_entry(entry_id, players, gameweek)
+    current_squad, picks_gw, bank, free_transfers = _squad_for_entry(
+        entry_id, players, gameweek
+    )
     console.print(f"  Squad from GW {picks_gw} picks")
     transfer_result = recommend_transfers(
         current_squad=current_squad,
         gameweek=gameweek,
         max_transfers=2,
+        bank=bank,
+        free_transfers=free_transfers,
     )
     console.print(
         f"  {len(transfer_result['transfers_in'])} IN / {len(transfer_result['transfers_out'])} OUT"
@@ -400,7 +331,10 @@ def plan(
     draft = orch.run(gameweek=gameweek)
 
     console.print(f"\n[bold]Agent plan — Gameweek {draft.gameweek}[/bold]")
-    console.print(f"Chip: {draft.chip.chip or 'hold'} (GW {draft.chip.gameweek})")
+    chip = draft.chip
+    chip_name = (chip.chip or "hold") if chip else "hold"
+    chip_gw = chip.gameweek if chip else "n/a"
+    console.print(f"Chip: {chip_name} (GW {chip_gw})")
     console.print(f"Captain: {draft.captain.player.web_name if draft.captain else 'none'}")
     console.print(f"Transfers: {len(draft.transfers)}")
 
@@ -489,6 +423,7 @@ def plan(
                     "gameweek": draft.gameweek,
                     "entry_id": entry_id,
                     "placeholder_squad": draft.placeholder_squad,
+                    "squad_source": draft.squad_source,
                     "chip": chip_payload,
                     "captain": captain_payload,
                     "transfers": transfers_payload,
@@ -511,7 +446,8 @@ def run(
 ) -> None:
     """Trigger a plan run (deprecated — use `fplbot agent plan` instead)."""
     console.print(
-        "[yellow]The /api/run endpoint has been removed — the Worker is a data proxy and cannot[/yellow]\n"
+        "[yellow]The /api/run endpoint has been removed — the Worker is a data proxy[/yellow]\n"
+        "[yellow]and cannot execute the Python agent.[/yellow]\n"
         "[yellow]execute the Python agent. Use:[/yellow]\n"
         "  [green]fplbot agent plan --entry-id <id> --confirm[/green]\n"
         "to publish a plan directly to the Worker, or set up the scheduled scheduler\n"

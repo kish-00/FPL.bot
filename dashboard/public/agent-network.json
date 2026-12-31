@@ -24,8 +24,8 @@
       ],
       "invocation": {
         "type": "http",
-        "endpoint": "https://fplbot-data-pipeline.fpl-bot.workers.dev/api/run",
-        "method": "POST"
+        "endpoint": "https://fplbot-data-pipeline.fpl-bot.workers.dev/api/plan",
+        "method": "GET"
       },
       "delegatesTo": ["data", "strategy", "optimization", "publisher"]
     },
@@ -48,7 +48,7 @@
         "https://fantasy.premierleague.com/api/bootstrap-static/",
         "https://fantasy.premierleague.com/api/fixtures/",
         "https://fantasy.premierleague.com/api/element-summary/{player_id}/",
-        "https://fantasy.premierleague.com/api/my-team/{entry_id}/"
+        "https://fantasy.premierleague.com/api/entry/{entry_id}/"
       ]
     },
     {
@@ -124,7 +124,7 @@
     {
       "type": "http-api",
       "url": "https://fplbot-data-pipeline.fpl-bot.workers.dev",
-      "description": "Worker API: GET /api/plan (latest plan), POST /api/plan (publish a plan), POST /api/run (trigger a run), GET /api/run/:id (run status)."
+      "description": "Worker API: GET /api/plan (latest plan), POST /api/plan (publish a plan)."
     }
   ],
   "safety": {

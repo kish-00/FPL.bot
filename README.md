@@ -35,7 +35,7 @@ loop:
 | Step | What happens |
 |---|---|
 | **Observe** | Refreshes the FPL API cache (players, fixtures, element summaries) and validates schemas |
-| **Orient** | Establishes gameweek state: deadline countdown, free transfers, chips remaining (from the public /api/entry/{id} endpoint) |
+| **Orient** | Establishes gameweek state: deadline countdown, free transfers, chips remaining (from the user's real squad — the authenticated /my-team/ session when a login was captured, otherwise the public /api/entry/{id} picks endpoint) |
 | **Decide** | Chip timing → transfer recommendations → captaincy, each with rationale strings |
 | **Act** | Writes `plan.json` / `plan.md`; publishes the latest plan to the public Worker; appends a decision-journal entry |
 | **Journal** | Structured audit trail so runs are reproducible and idempotent |
@@ -71,39 +71,54 @@ fplbot agent --help
 # 4. Run one agent loop (dry-run by default — computes & explains, no writes)
 fplbot agent plan --gameweek <GW> --entry-id <YOUR_ENTRY_ID>
 
-# 5. Publish the plan to the public Worker (confirm mode)
+# 5. Publish the plan to the public Worker (confirm mode).
+#    Requires the Worker publish URL and shared secret (set in .env).
 fplbot agent plan --gameweek <GW> --entry-id <YOUR_ENTRY_ID> --confirm
 
 # 6. Read the latest published plan and Worker health
 fplbot agent status
-
-# 7. (Deprecated) Trigger a run — removed in v1; use `plan --confirm` instead
-fplbot agent run --entry-id <YOUR_ENTRY_ID>   # exits 1: /api/run was removed
 ```
 
 Example plan output (`data/plan.md`):
 
 ```text
-# FPL.bot Weekly Plan — Gameweek 17
-Generated: 2026-12-24T13:10:00Z | Deadline: 2026-12-26T11:00:00Z
+# FPL.bot Weekly Plan — Gameweek 18
+Generated: 2026-12-28T15:00:00Z | Deadline: 2026-12-29T18:00:00Z
 Authenticated session: no (public data only)
+Squad source: public-picks
 
 ## Summary
-hold (expected +0.0 EP over 2 GWs, below 3.0pt threshold) | Alysson: form 1.00 x fixture 0.60 x opposition 1.00 = 0.60 | hold: no chip improves expected value
+4 transfer(s); -12pt hit; expected +25.2 EP over 2 GWs | Haaland: ep 7.8 x fixture 0.50 x opposition 1.00 x form 1.00 = 3.89 | hold: no chip improves expected value
 
 ## Chip
 - Hold in gameweek n/a
 - hold: no chip improves expected value
 
 ## Transfers
-- Hold (no change justified)
+- OUT Player A -> IN Player B (£+1.2)
+- OUT Player C -> IN Player D (£-0.5)
+- Hit cost: 12 pts
+- Expected gain (2 GWs): 25.2 EP
 
 ## Captain
-- Alysson (score 0.60)
-- Alysson: form 1.00 x fixture 0.60 x opposition 1.00 = 0.60
+- Haaland (score 3.89)
+- Haaland: ep 7.8 x fixture 0.50 x opposition 1.00 x form 1.00 = 3.89
 
 > This is a recommendation. Review before making changes to your FPL team.
 ```
+
+### Required environment variables (publish step)
+
+Step 5 requires two env vars, which are **not** optional for publishing:
+
+| Variable | Purpose |
+|---|---|
+| `FPLBOT_PUBLISH_URL` | Public Worker API URL, e.g. `https://fplbot-data-pipeline.fpl-bot.workers.dev` |
+| `FPLBOT_API_TOKEN` | Shared secret for `POST /api/plan` (set as a Worker secret) |
+
+Add them to `.env` (see `.env.example`) — `fplbot agent plan` loads `.env`
+automatically, so they need not be exported in the shell — before running
+`fplbot agent plan --confirm`.
 
 ## Architecture
 

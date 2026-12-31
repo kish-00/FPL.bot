@@ -2,7 +2,7 @@ export interface Env {
   // Optional KV namespace. When bound, cache + plan + run state persist across
   // Worker isolates and cold starts. Falls back to in-memory Maps when unbound.
   FPL_KV?: KVNamespace;
-  // Optional shared secret for write endpoints (/api/plan, /api/run).
+  // Optional shared secret for write endpoints (/api/plan).
   // When set, clients must send Authorization: Bearer <token>.
   FPLBOT_API_TOKEN?: string;
 }
@@ -445,8 +445,9 @@ async function handleGetEntry(entryId: string, env: Env, requestUrl: URL): Promi
   }
 
   // ── 2. History for bank / free transfers (public, no auth) ───────
-  let bank = 0;
+  let bank: number | null = null;
   let freeTransfers = 1;
+  let historyOk = false;
   try {
     const history = await fetchWithCache<Record<string, unknown>>(
       env,
@@ -454,14 +455,28 @@ async function handleGetEntry(entryId: string, env: Env, requestUrl: URL): Promi
       `${FPL_API_BASE}/entry/${entryId}/history/`,
       CACHE_TTL
     );
+    historyOk = true;
     const current = Array.isArray(history.current) ? history.current : [];
     const latest = current.length ? current[current.length - 1] : null;
     if (latest && typeof latest === "object") {
       bank = Number((latest as Record<string, unknown>).bank ?? 0) / 10;
-      freeTransfers = Number((latest as Record<string, unknown>).free_transfers ?? 1);
+      // /entry/{id}/history/ does NOT expose free_transfers, so reading
+      // latest.free_transfers always fell back to 1. Derive a conservative
+      // FLOOR from transfers made this gameweek (1 free per GW, max 2
+      // rollover). This never overstates the true value but can understate
+      // banked free transfers — treat as a lower bound, not authoritative
+      // (mirrored in fplbot/data/public_picks.py).
+      const eventTransfers = Number((latest as Record<string, unknown>).event_transfers ?? 0) || 0;
+      freeTransfers = Math.max(0, Math.min(2, 1 - eventTransfers));
     }
   } catch {
-    // Non-fatal: fall back to defaults.
+    // History fetch failed — bank cannot be determined; fail loud below.
+  }
+  if (!historyOk || bank === null) {
+    return corsJson(
+      { error: `Cannot resolve bank for entry ${entryId}: entry history unavailable` },
+      502,
+    );
   }
 
   // ── 3. Gameweek for picks ────────────────────────────────────────

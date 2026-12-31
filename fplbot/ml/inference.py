@@ -92,9 +92,7 @@ class ModelManager:
         """Predict minutes category for each player."""
         self._ensure_loaded()
         assert self.minutes_model is not None
-        X = self._extract_features(
-            players_df, get_minutes_feature_columns(), fixtures_df, teams_df
-        )
+        X = self._extract_features(players_df, get_minutes_feature_columns(), fixtures_df, teams_df)
         if self.use_onnx:
             return self.minutes_model.predict_onnx(X).flatten()
         return self.minutes_model.predict(X).flatten()

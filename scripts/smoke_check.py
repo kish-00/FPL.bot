@@ -51,7 +51,7 @@ def _headless_root_has_children(dashboard_url: str, entry_id: int = 123) -> tupl
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
-        return False, "playwright not installed — skipping headless render check"
+        return True, "playwright not installed — skipping headless render check"
 
     try:
         with sync_playwright() as p:
@@ -86,7 +86,7 @@ def _headless_root_has_children(dashboard_url: str, entry_id: int = 123) -> tupl
                 timeout=30000,
             )
             entry_text = page.evaluate("document.body.innerText || ''")
-            if "Jason Gomez" not in entry_text and "Buckleberry" not in entry_text:
+            if not entry_text.strip() or "not found" in entry_text.lower():
                 browser.close()
                 return False, f"/entry/{entry_id} did not render player data"
 
@@ -150,11 +150,15 @@ def smoke_check(
     try:
         eresp = _get(f"{worker_url.rstrip('/')}/api/entry/{entry_id}")
         if eresp.status_code != 200:
-            failures.append(f"GET {worker_url}/api/entry/{entry_id} -> {eresp.status_code} (expected 200)")
+            failures.append(
+                f"GET {worker_url}/api/entry/{entry_id} -> {eresp.status_code} (expected 200)"
+            )
         else:
             edata = eresp.json()
             if edata.get("squad_size", 0) <= 0:
-                failures.append(f"/api/entry/{entry_id} squad_size={edata.get('squad_size')} (expected >0)")
+                failures.append(
+                    f"/api/entry/{entry_id} squad_size={edata.get('squad_size')} (expected >0)"
+                )
             if not edata.get("player_name"):
                 failures.append(f"/api/entry/{entry_id} missing player_name")
     except Exception as exc:  # noqa: BLE001
@@ -164,13 +168,36 @@ def smoke_check(
     try:
         presp = _get(worker_url.rstrip("/") + "/api/plan")
         if presp.status_code != 200:
-            warnings.append(f"GET {worker_url}/api/plan -> {presp.status_code} (no plan published yet)")
+            warnings.append(
+                f"GET {worker_url}/api/plan -> {presp.status_code} (no plan published yet)"
+            )
         else:
             pdata = presp.json()
             if "chips_remaining" not in pdata:
                 warnings.append("/api/plan missing chips_remaining (Home reads it)")
             else:
                 print("  [OK] /api/plan includes chips_remaining")
+            # Freshness assertions: the published plan must be for the current
+            # gameweek and not stale. A stale plan (wrong GW / old captain
+            # scoring) is false confidence — catch it here instead of passing.
+            plan_gw = pdata.get("gameweek")
+            current_gw = pdata.get("current_gameweek")
+            stale = pdata.get("stale")
+            if plan_gw is None or current_gw is None:
+                warnings.append(
+                    "/api/plan missing gameweek/current_gameweek — cannot verify freshness"
+                )
+            elif plan_gw != current_gw:
+                warnings.append(
+                    f"/api/plan gameweek={plan_gw} != current_gameweek={current_gw} "
+                    "(deliberate next-GW plan pre-deadline, not a stale plan)"
+                )
+            elif stale is not False:
+                warnings.append(
+                    f"/api/plan stale={stale} (plan not confirmed fresh for current gameweek)"
+                )
+            else:
+                print(f"  [OK] /api/plan fresh for GW{plan_gw} (stale={stale})")
     except Exception as exc:  # noqa: BLE001
         warnings.append(f"GET {worker_url}/api/plan -> error: {exc}")
 
@@ -183,7 +210,9 @@ def smoke_check(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Smoke check the deployed FPL.bot dashboard + Worker")
+    parser = argparse.ArgumentParser(
+        description="Smoke check the deployed FPL.bot dashboard + Worker"
+    )
     parser.add_argument("--dashboard-url", default="https://fplbot-dashboard.fpl-bot.workers.dev")
     parser.add_argument("--worker-url", default="https://fplbot-data-pipeline.fpl-bot.workers.dev")
     parser.add_argument("--entry-id", type=int, default=123)

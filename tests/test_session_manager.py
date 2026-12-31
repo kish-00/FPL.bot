@@ -127,3 +127,23 @@ def test_start_browser_accepts_headless_param(tmp_path: Path) -> None:
     mgr._start_browser(headless=False)
     assert launched["headless"] is False
     mgr.close()
+
+
+def test_ensure_session_allow_interactive_false_raises_without_state(tmp_path: Path) -> None:
+    """ensure_session(allow_interactive=False) must raise RuntimeError instead of
+    launching a headed browser when no storage_state exists (automated runs)."""
+    mgr = SessionManager(entry_id=1, storage_state_path=tmp_path / "state.json")
+    # Confirm no state file exists so the interactive path would otherwise trigger.
+    assert mgr.load_storage_state() is None
+
+    browser_launched = []
+    mgr._start_browser = lambda headless=True: browser_launched.append(headless) or None
+
+    try:
+        mgr.ensure_session(headless=True, allow_interactive=False)
+        assert False, "expected RuntimeError"
+    except RuntimeError as exc:
+        assert "interactive login disabled" in str(exc)
+    # Browser must NOT have been launched.
+    assert browser_launched == []
+    mgr.close()

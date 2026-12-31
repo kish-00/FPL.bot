@@ -54,7 +54,8 @@ export function EntryPage() {
           <h2 className="text-lg font-bold text-amber-900">Entry not found</h2>
           <p className="text-amber-800 mt-2">{error}</p>
           <p className="text-sm text-amber-700 mt-2">
-            The Worker API may not have authentication cookies for this entry.
+            The entry could not be resolved from the public FPL API — check the
+            entry ID or that the entry has picks for a gameweek.
           </p>
         </div>
       </div>

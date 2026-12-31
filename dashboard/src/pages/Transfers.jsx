@@ -65,53 +65,74 @@ export function TransfersPage() {
     try {
       // Build transfer recommendations from the real squad using already-loaded
       // player data — no second bootstrap fetch.
+      const HIT_COST = 4;
+      // Only surface transfers with positive net value — a paid transfer must
+      // earn back more than the 4pt hit to be worth recommending.
+      const MIN_NET_GAIN = 0;
       let remainingBank = entry?.bank ?? 0;
       const freeTransfers = entry?.free_transfers ?? 0;
-      let transfersUsed = 0;
       const usedInIds = new Set();
-      const recommendations = [];
+      const candidates = [];
 
+      // Candidate 1: for each outgoing player, the best affordable same-position
+      // replacement that adds meaningful expected points.
       for (const out of squadPlayers) {
         const samePos = players.filter(
           (p) => p.element_type === out.element_type && p.id !== out.id && !squadIds.includes(p.id)
         );
         samePos.sort((a, b) => (b.ep_next || 0) - (a.ep_next || 0));
 
-        // Pick the best available replacement that isn't already recommended
-        // as a replacement for another outgoing player (no duplicate-ins).
         let bestIn = null;
+        let bestInCostDelta = 0;
         for (const candidate of samePos) {
-          if (!usedInIds.has(candidate.id)) {
-            bestIn = candidate;
-            break;
-          }
+          const costDelta = (candidate.now_cost - out.now_cost) / 10;
+          if (costDelta > remainingBank) continue; // not affordable, try next
+          bestIn = candidate;
+          bestInCostDelta = costDelta;
+          break;
         }
-
         if (!bestIn) continue;
 
         const xpGain = (bestIn.ep_next || 0) - (out.ep_next || 0);
         if (xpGain <= 0.5) continue;
 
-        const costDelta = (bestIn.now_cost - out.now_cost) / 10;
-        // Affordability: net cumulative cost must not exceed the bank.
-        if (costDelta > remainingBank) continue;
-
-        // Count against free transfers first; allow paid transfers (hit) once
-        // free transfers are exhausted so the page never returns zero results.
-        transfersUsed += 1;
-        remainingBank -= costDelta;
-        usedInIds.add(bestIn.id);
-        recommendations.push({
+        candidates.push({
           player_out: out,
           player_in: bestIn,
           xp_gain: xpGain,
-          cost_delta: costDelta,
-          hit: transfersUsed > freeTransfers,
+          cost_delta: bestInCostDelta,
         });
       }
 
-      recommendations.sort((a, b) => b.xp_gain - a.xp_gain);
-      setResult({ recommendations, squad: squadPlayers });
+      // Candidate 2: allocate free transfers to the highest-xP moves first, then
+      // charge -4pt hits for the rest. Keep only moves that clear the hit cost.
+      candidates.sort((a, b) => b.xp_gain - a.xp_gain);
+      let transfersUsed = 0;
+      const recommendations = [];
+      for (const c of candidates) {
+        if (usedInIds.has(c.player_in.id)) continue; // each replacement used once
+        const willHit = transfersUsed >= freeTransfers;
+        const netGain = c.xp_gain - (willHit ? HIT_COST : 0);
+        if (netGain <= MIN_NET_GAIN) continue;
+        transfersUsed += 1;
+        remainingBank -= c.cost_delta;
+        usedInIds.add(c.player_in.id);
+        recommendations.push({ ...c, hit: willHit, net_gain: netGain });
+      }
+
+      // Rank by net value (xP gained minus any hit cost), not raw xP.
+      recommendations.sort((a, b) => b.net_gain - a.net_gain);
+
+      const hitRecommendations = recommendations.filter((r) => r.hit);
+      const totalHitCost = hitRecommendations.length * HIT_COST;
+      const totalNetGain = recommendations.reduce((sum, r) => sum + r.net_gain, 0);
+
+      setResult({
+        recommendations,
+        squad: squadPlayers,
+        totalHitCost,
+        totalNetGain,
+      });
     } catch (err) {
       setError('Transfer optimization failed.');
     } finally {
@@ -284,6 +305,20 @@ export function TransfersPage() {
             </span>
           </div>
 
+          {result.recommendations.length > 0 && (
+            <div
+              className={`rounded-lg border p-3 text-sm ${
+                result.totalHitCost > 0
+                  ? "bg-amber-50 border-amber-200 text-amber-800"
+                  : "bg-blue-50 border-blue-200 text-blue-800"
+              }`}
+            >
+              {result.recommendations.length} transfer(s);{" "}
+              {result.totalHitCost > 0 ? `−${result.totalHitCost}pt hit` : "no hit"};{" "}
+              +{result.totalNetGain.toFixed(1)} net EP over 2 GWs
+            </div>
+          )}
+
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
@@ -340,7 +375,11 @@ export function TransfersPage() {
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right font-bold text-slate-900">
-                      {rec.xp_gain > 0.5 ? 'Strong' : rec.xp_gain > 0 ? 'Good' : 'Marginal'}
+                      {rec.net_gain.toFixed(1)}
+                      <br />
+                      <span className="text-xs text-slate-500 font-normal">
+                        {rec.net_gain >= 2 ? 'Strong' : 'Good'}
+                      </span>
                     </td>
                   </tr>
                 ))}

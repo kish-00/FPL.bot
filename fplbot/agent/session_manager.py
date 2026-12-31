@@ -104,6 +104,7 @@ class SessionManager:
         self,
         headless: bool = True,
         force_relogin: bool = False,
+        allow_interactive: bool = True,
     ) -> BrowserContext:
         """Return a browser context with a valid authenticated session.
 
@@ -112,11 +113,22 @@ class SessionManager:
              in a headless context and validate against /my-team/.
           2. If validation fails (401/403) or no state exists, launch a headed
              browser for a one-time interactive login, save storage_state, and
-             validate again.
+             validate again — unless ``allow_interactive`` is False, in which
+             case a ``RuntimeError`` is raised so the caller can fall back to
+             public picks (no headed browser in automated runs).
 
         The caller owns the returned context and should call :meth:`close` when
         done to release the browser and playwright.
         """
+        # Short-circuit: if interactive login is disabled and there's no usable
+        # storage_state, don't even launch a browser — fall straight back to
+        # public picks (no headed browser in automated runs).
+        if not allow_interactive and (force_relogin or self.load_storage_state() is None):
+            raise RuntimeError(
+                f"No valid storage_state for entry {self.entry_id}; "
+                "interactive login disabled — falling back to public picks."
+            )
+
         browser = self._start_browser(headless=headless)
 
         # --- Try reusing an existing session ---------------------------------
@@ -129,6 +141,13 @@ class SessionManager:
                 return context
             print("[session] saved session expired (non-200 on /my-team/); re-capturing")
             context.close()
+
+        if not allow_interactive:
+            self.close()
+            raise RuntimeError(
+                f"No valid storage_state for entry {self.entry_id}; "
+                "interactive login disabled — falling back to public picks."
+            )
 
         # --- Interactive one-time login capture ------------------------------
         # new_context() does not accept `headless`; launch a headed browser

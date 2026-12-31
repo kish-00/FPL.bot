@@ -121,9 +121,7 @@ def _build_training_data(
     return df, y_xp, y_minutes, y_price
 
 
-def _model_feature_matrix(
-    df: pd.DataFrame, feature_cols: list[str]
-) -> np.ndarray:
+def _model_feature_matrix(df: pd.DataFrame, feature_cols: list[str]) -> np.ndarray:
     """Build an X matrix for a given feature column list, filling missing cols with 0."""
     for col in feature_cols:
         if col not in df.columns:
