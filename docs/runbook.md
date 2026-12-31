@@ -53,10 +53,15 @@ the confirmed plan can be published to the Worker.
 
 If your local machine isn't always on, use the GitHub Actions cron in
 `.github/workflows/scheduler.yml` (runs daily at 09:00 UTC, plus manual
-`workflow_dispatch`). Set `FPL_ENTRY_ID`, `FPLBOT_PUBLISH_URL` (the public
-Worker API URL) and `FPLBOT_API_TOKEN` as repository secrets. If any of
-them is missing the scheduled run degrades to dry-run (plan computed,
-nothing published) with a warning annotation, instead of failing.
+`workflow_dispatch`). Set `FPLBOT_PUBLISH_URL` (the public Worker API
+URL) and `FPLBOT_API_TOKEN` as repository secrets. `FPL_ENTRY_ID` is
+optional and personal: set it to the operator's own FPL entry ID to
+publish a plan for that squad, and leave it unset otherwise — site
+visitors supply their own entry ID in the dashboard, and the scheduler
+never publishes a plan for a hard-coded/demo entry. If any publish
+setting is missing the scheduled run degrades to dry-run (plan
+computed, nothing published) with a warning annotation, instead of
+failing.
 
 ## Idempotency
 
