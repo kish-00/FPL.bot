@@ -111,6 +111,10 @@ export function TransfersPage() {
       const recommendations = [];
       for (const c of candidates) {
         if (usedInIds.has(c.player_in.id)) continue; // each replacement used once
+        // Aggregate re-check: a move that was affordable against the opening
+        // bank may no longer be affordable after earlier recommendations
+        // deducted from remainingBank (e.g. £1.0m bank + two +£0.8m moves).
+        if (c.cost_delta > remainingBank) continue;
         const willHit = transfersUsed >= freeTransfers;
         const netGain = c.xp_gain - (willHit ? HIT_COST : 0);
         if (netGain <= MIN_NET_GAIN) continue;
@@ -315,7 +319,7 @@ export function TransfersPage() {
             >
               {result.recommendations.length} transfer(s);{" "}
               {result.totalHitCost > 0 ? `−${result.totalHitCost}pt hit` : "no hit"};{" "}
-              +{result.totalNetGain.toFixed(1)} net EP over 2 GWs
+              +{result.totalNetGain.toFixed(1)} net EP next GW
             </div>
           )}
 

@@ -428,10 +428,11 @@ def test_run_no_gameweek_string_deadline_past_switches_to_next_gw(
     monkeypatch.setattr(orch_mod, "JOURNAL", journal)
     monkeypatch.setattr(orch_mod, "PLAN_JSON", plan_json)
     monkeypatch.setattr(orch_mod, "PLAN_MD", plan_md)
+    now = datetime.now(timezone.utc)
     last_run.write_text(
         json.dumps(
             {
-                "last_run": "2026-12-24T13:16:13Z",
+                "last_run": (now - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "gameweek": 16,
                 "decisions": {"gameweek": 16},
             }
@@ -443,9 +444,21 @@ def test_run_no_gameweek_string_deadline_past_switches_to_next_gw(
     def fake_observe():
         bootstrap = {
             "events": [
-                {"id": 16, "is_current": False, "deadline_time": "2026-12-19T11:00:00Z"},
-                {"id": 17, "is_current": True, "deadline_time": "2026-12-26T11:00:00Z"},  # past
-                {"id": 18, "is_next": True, "deadline_time": "2026-12-29T18:00:00Z"},
+                {
+                    "id": 16,
+                    "is_current": False,
+                    "deadline_time": (now - timedelta(days=12)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                },
+                {
+                    "id": 17,
+                    "is_current": True,
+                    "deadline_time": (now - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                },  # past
+                {
+                    "id": 18,
+                    "is_next": True,
+                    "deadline_time": (now + timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                },
             ],
             "teams": [],
         }
@@ -597,9 +610,14 @@ def test_solver_failure_uses_empty_placeholder_not_phantom_squad(
     from fplbot.agent.guardrails import Guardrails
 
     def fake_observe():
+        now = datetime.now(timezone.utc)
         bootstrap = {
             "events": [
-                {"id": 18, "is_current": True, "deadline_time": "2027-01-02T18:00:00Z"},
+                {
+                    "id": 18,
+                    "is_current": True,
+                    "deadline_time": (now + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                },
             ],
             "teams": [],
         }

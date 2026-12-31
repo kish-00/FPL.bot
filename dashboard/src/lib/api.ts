@@ -17,7 +17,15 @@ async function request(path: string, options: RequestInit = {}): Promise<any> {
     headers: { ...API_HEADERS, ...options.headers },
   });
   if (!resp.ok) {
-    throw new Error(`API error: ${resp.status} ${resp.statusText}`);
+    let detail = "";
+    try {
+      const body = (await resp.json()) as Record<string, unknown>;
+      const msg = body.error || body.message || JSON.stringify(body);
+      detail = `: ${msg}`;
+    } catch {
+      // non-JSON error body; fall back to status text
+    }
+    throw new Error(`API error: ${resp.status} ${resp.statusText}${detail}`);
   }
   return resp.json();
 }

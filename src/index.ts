@@ -164,9 +164,6 @@ export default {
     if (path === "/api/price-changes") {
       return handlePriceChanges(env);
     }
-    if (path === "/api/xg") {
-      return handleXg(env);
-    }
     if (path === "/api/health") {
       return corsJson({ status: "ok", ts: Date.now(), kv: Boolean(env.FPL_KV) });
     }
@@ -298,16 +295,6 @@ async function handlePriceChanges(env: Env): Promise<Response> {
     risers_count: risers.length,
     fallers_count: fallers.length,
   });
-}
-
-async function handleXg(env: Env): Promise<Response> {
-  const data = await fetchWithCache<unknown>(
-    env,
-    "understat",
-    "https://understat.com/api/v1/players",
-    CACHE_TTL * 24
-  );
-  return corsJson(data);
 }
 
 // ── Agent plan API ─────────────────────────────────────────────────────
@@ -510,28 +497,100 @@ async function handleGetEntry(entryId: string, env: Env, requestUrl: URL): Promi
   }
 
   // ── 4. Picks for the gameweek (public, no auth) ──────────────────
-  const picks: Array<{ element: number; position: number }> = [];
-  if (Number.isFinite(gameweek)) {
+  let picks_gw = gameweek;
+  let picks: Array<{ element: number; position: number }> = [];
+
+  const fetchPicks = async (
+    gw: number
+  ): Promise<Array<{ element: number; position: number }>> => {
     try {
       const picksData = await fetchWithCache<Record<string, unknown>>(
         env,
-        `entry-picks:${entryId}:${gameweek}`,
-        `${FPL_API_BASE}/entry/${entryId}/event/${gameweek}/picks/`,
+        `entry-picks:${entryId}:${gw}`,
+        `${FPL_API_BASE}/entry/${entryId}/event/${gw}/picks/`,
         CACHE_TTL
       );
+      const out: Array<{ element: number; position: number }> = [];
       const rawPicks = Array.isArray(picksData.picks) ? picksData.picks : [];
       for (const p of rawPicks) {
         if (typeof p === "object" && p !== null) {
-          picks.push({
+          out.push({
             element: Number((p as Record<string, unknown>).element) || 0,
             position: Number((p as Record<string, unknown>).position) || 0,
           });
         }
       }
+      return out;
     } catch {
       // Non-fatal: picks unavailable for this GW.
+      return [];
+    }
+  };
+
+  if (Number.isFinite(gameweek)) {
+    picks = await fetchPicks(gameweek);
+  }
+
+  // Fall back to the entry's current event (latest completed GW) when the
+  // target GW has no picks yet (pre-deadline planning).
+  if (picks.length === 0 && Number.isFinite(gameweek)) {
+    const ce = entry.current_event;
+    if (typeof ce === "number" && ce !== gameweek) {
+      const fallback = await fetchPicks(ce);
+      if (fallback.length > 0) {
+        picks = fallback;
+        picks_gw = ce;
+      }
     }
   }
+
+  // ── Pending transfer replay (mirrors public_picks.py:144-174) ──
+  // Pending transfers already replayed consume free transfers 1-for-1, so a
+  // manager who already made a pre-deadline move isn't advised a "free"
+  // transfer that will actually cost −4. Replay only applies on the fallback
+  // path (picks_gw != gameweek), when target-GW picks haven't been made yet.
+  let pending_applied = 0;
+  if (Number.isFinite(gameweek) && picks_gw !== gameweek) {
+    try {
+      const transfers = await fetchWithCache<Record<string, unknown>>(
+        env,
+        `entry-transfers:${entryId}`,
+        `${FPL_API_BASE}/entry/${entryId}/transfers/`,
+        CACHE_TTL
+      );
+      const current = Array.isArray(transfers.current) ? transfers.current : [];
+      const pending = current.filter((t: unknown) => {
+        if (typeof t !== "object" || t === null) return false;
+        const tt = t as Record<string, unknown>;
+        return Boolean(tt.element_in) && Boolean(tt.element_out) && Number(tt.event) === gameweek;
+      });
+      const pickedIds = new Set(picks.map((p) => p.element));
+      for (const t of pending) {
+        const tt = t as Record<string, unknown>;
+        const out_id = Number(tt.element_out);
+        const in_id = Number(tt.element_in);
+        let applied = false;
+        if (pickedIds.has(out_id)) {
+          pickedIds.delete(out_id);
+          picks = picks.filter((p) => p.element !== out_id);
+          applied = true;
+        }
+        if (!pickedIds.has(in_id)) {
+          pickedIds.add(in_id);
+          picks.push({ element: in_id, position: 0 });
+          applied = true;
+        }
+        if (applied) pending_applied += 1;
+      }
+    } catch {
+      console.warn(
+        `Pending transfers for GW ${gameweek} unavailable — skipping transfer replay`
+      );
+    }
+  }
+
+  // Pending transfers consumed free transfers 1-for-1.
+  freeTransfers = Math.max(0, freeTransfers - pending_applied);
 
   const firstName = String(entry.player_first_name || "");
   const lastName = String(entry.player_last_name || "");

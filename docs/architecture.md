@@ -73,7 +73,6 @@ triggers.
 | `GET /api/fixtures` | Cached `/fixtures/` |
 | `GET /api/gameweeks` | `bootstrap.events` |
 | `GET /api/price-changes` | Diff of current prices vs `price_snapshot` in KV |
-| `GET /api/xg` | Cached Understat player data |
 | `GET /api/health` | `{ status: "ok", ts }` |
 
 All responses include CORS headers (`Access-Control-Allow-Origin: *`). See [Deployment](deployment.md) for running and deploying the Worker.
@@ -88,9 +87,7 @@ React 18 + Vite + Tailwind CSS, routed in `dashboard/src/App.jsx`:
 | `/squad` | Squad view |
 | `/players` | Player explorer |
 | `/gameweeks` | Gameweek schedule |
-| `/ml` | ML predictions |
 | `/transfers` | Transfer recommendations |
-| `/draft` | Draft tools |
 
 `dashboard/src/lib/api.ts` reads `VITE_WORKER_URL` (defaulting to the deployed Worker) and gracefully handles fetch errors.
 

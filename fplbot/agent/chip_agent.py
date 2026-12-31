@@ -113,7 +113,6 @@ def evaluate(
     free_transfers: int,
     available_chips: list[str],
     gameweeks: list[int],
-    current_gameweek: int = 17,
 ) -> ChipDecision:
     """Evaluate chip timing over the lookahead horizon.
 

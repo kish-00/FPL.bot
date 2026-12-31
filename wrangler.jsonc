@@ -14,7 +14,6 @@
   ],
   "vars": {
     "FPL_API_BASE_URL": "https://fantasy.premierleague.com/api",
-    "UNDERSTAT_BASE_URL": "https://understat.com",
     "CACHE_TTL_SECONDS": "3600"
   }
 }
