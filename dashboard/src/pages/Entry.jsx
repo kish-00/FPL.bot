@@ -1,169 +1,289 @@
-import React, { useState, useEffect } from 'react';
-import { Card } from '../components/Card';
-import { useParams } from 'react-router-dom';
-import { api } from '../lib/api';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import {
+  useBootstrap,
+  useEntry,
+  useFixtures,
+  setSavedEntryId,
+  indexPlayers,
+  teamMap,
+  fixturesForEvent,
+  nextEvent,
+  squadValue,
+  availability,
+  fixtureForTeam,
+  formatDeadline,
+  formatPoints,
+  formatPrice,
+} from '../lib/fpl';
+import { Alert, Badge, EmptyState, FdrBadge, PageHeader, Section, Spinner, Stat } from '../components/ui';
+import { SquadTable } from '../components/SquadTable';
+import { ArrowRight, CalendarClock, Search, UserRound } from 'lucide-react';
+
+const unavailablePlayers = (squad) =>
+  squad.filter((p) => {
+    const a = availability(p);
+    return !a.ok;
+  });
 
 export function EntryPage() {
-  const { entryId } = useParams();
-  const [entry, setEntry] = useState(null);
-  const [players, setPlayers] = useState([]); // id -> { web_name }
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const { entryId: paramId } = useParams();
+  const entryId = parseInt(paramId, 10);
+  const navigate = useNavigate();
+  const { data: bootstrap, error: bootstrapError } = useBootstrap();
+  const { data: fixtures } = useFixtures();
+  const { entry, loading: entryLoading, error: entryError } = useEntry(Number.isFinite(entryId) ? entryId : null);
+  const [changing, setChanging] = useState(false);
+  const [next, setNext] = useState('');
 
+  // Remember the last viewed team so Transfers and the nav can use it.
   useEffect(() => {
-    if (!entryId) return;
-    // Persist the last viewed entry so it survives reloads / deep links.
-    try {
-      window.localStorage.setItem('fplbot:lastEntryId', String(entryId));
-    } catch {
-      // localStorage unavailable in private mode — non-fatal.
-    }
-
-    let cancelled = false;
-    Promise.all([
-      api.entry(entryId).then((entryData) => entryData),
-      api.bootstrap().then((b) => (b.elements || []).map((e) => ({ id: e.id, web_name: e.web_name }))),
-    ])
-      .then(([entryData, playerList]) => {
-        if (!cancelled) {
-          setEntry(entryData);
-          setPlayers(playerList);
-          setLoading(false);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setError(err.message);
-          setLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+    if (Number.isFinite(entryId) && entryId > 0) setSavedEntryId(entryId);
   }, [entryId]);
 
-  const playerName = (elementId) => {
-    const p = players.find((pl) => pl.id === elementId);
-    return p ? p.web_name : `Element #${elementId}`;
-  };
+  const playersById = useMemo(() => indexPlayers(bootstrap?.elements), [bootstrap]);
+  const teams = useMemo(() => teamMap(bootstrap?.teams), [bootstrap]);
+  const plannedEvent = useMemo(() => nextEvent(bootstrap?.events || []), [bootstrap]);
+  const fixturesMap = useMemo(
+    () => fixturesForEvent(fixtures || [], plannedEvent?.id),
+    [fixtures, plannedEvent],
+  );
 
-  if (error) {
+  const squad = useMemo(
+    () => (entry?.picks || []).map((pk) => playersById.get(Number(pk.element))).filter(Boolean),
+    [entry, playersById],
+  );
+
+  if (!Number.isFinite(entryId) || entryId <= 0) {
     return (
-      <div className="space-y-6">
-        <div className="bg-amber-50 border border-amber-200 rounded-xl p-6">
-          <h2 className="text-lg font-bold text-amber-900">Entry not found</h2>
-          <p className="text-amber-800 mt-2">{error}</p>
-          <p className="text-sm text-amber-700 mt-2">
-            The entry could not be resolved from the public FPL API — check the
-            entry ID or that the entry has picks for a gameweek.
-          </p>
-        </div>
+      <Alert tone="warning" title="That entry ID doesn’t look right">
+        Entry IDs are numbers — check the URL on your FPL “Points” page and{' '}
+        <Link to="/#lookup" className="underline font-semibold">try again</Link>.
+      </Alert>
+    );
+  }
+
+  if (entryLoading || (!entry && !entryError)) {
+    return <Spinner label={`Loading entry #${entryId}…`} />;
+  }
+
+  if (entryError || !entry) {
+    return (
+      <div className="space-y-4">
+        <Alert tone="warning" title={`Couldn’t load entry #${entryId}`}>
+          {entryError?.message || 'The entry could not be resolved from the public FPL API.'}
+          <div className="mt-1 text-sm">
+            Check the ID, or that the team has picked a squad this season. Nothing is wrong on your side.
+          </div>
+        </Alert>
+        <ChangeTeamForm initial={String(entryId)} onSubmit={(id) => navigate(`/entry/${id}`)} />
       </div>
     );
   }
 
-  const picks = entry && entry.picks ? entry.picks : [];
+  const unavailable = unavailablePlayers(squad);
+  const totalXp = squad.reduce((sum, p) => sum + (Number(p.ep_next) || 0), 0);
+
+  // Captain quick pick: expected points first, easier fixture as tie-break.
+  const captainPicks = [...squad]
+    .map((p) => ({ player: p, fx: fixtureForTeam(p.team, fixturesMap.get(Number(p.team)), teams) }))
+    .filter((c) => availability(c.player).ok)
+    .sort(
+      (a, b) =>
+        (Number(b.player.ep_next) || 0) - (Number(a.player.ep_next) || 0) ||
+        (a.fx?.difficulty ?? 3) - (b.fx?.difficulty ?? 3),
+    )
+    .slice(0, 3);
+
+  const changeTeam = (id) => navigate(`/entry/${id}`);
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-4xl font-display font-bold text-ink">
-            Entry #{entryId}
-          </h1>
-          <p className="text-muted mt-1">
-            {entry && entry.player_name ? entry.player_name : 'Loading squad…'}
-          </p>
-        </div>
+      <PageHeader
+        eyebrow="My Team"
+        title={entry.player_name && entry.player_name !== 'Unknown' ? entry.player_name : `Entry #${entry.entry_id ?? entryId}`}
+        subtitle={
+          <>
+            {entry.name && entry.name !== 'Unknown' ? (<><span className="font-medium text-ink">{entry.name}</span> · </>) : null}
+            Entry #{entry.entry_id ?? entryId} · squad as of the latest picks
+          </>
+        }
+      >
+        <Link to="/transfers" className="btn btn-primary btn-sm">
+          Get transfer suggestions <ArrowRight size={14} aria-hidden="true" />
+        </Link>
+        <Link to="/agent" className="btn btn-secondary btn-sm">
+          Weekly plan
+        </Link>
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          onClick={() => {
+            setNext('');
+            setChanging((c) => !c);
+          }}
+          aria-expanded={changing}
+        >
+          <Search size={14} aria-hidden="true" /> {changing ? 'Cancel' : 'Change team'}
+        </button>
+      </PageHeader>
+
+      {changing && (
+        <ChangeTeamForm
+          initial={next}
+          autoFocus
+          onSubmit={(id) => changeTeam(id)}
+          onCancel={() => setChanging(false)}
+        />
+      )}
+
+      {bootstrapError && (
+        <Alert tone="danger" title="Live FPL data is unavailable">
+          Squad details and fixtures can’t be shown right now.{' '}
+          <button type="button" className="underline font-semibold" onClick={() => window.location.reload()}>
+            Retry
+          </button>
+        </Alert>
+      )}
+
+      {/* ── Key numbers ──────────────────────────────────────────── */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <Stat label="In the bank" value={entry.bank != null ? formatPrice(entry.bank * 10) : '—'} hint="Spendable this gameweek" />
+        <Stat
+          label="Free transfers"
+          value={entry.free_transfers != null ? entry.free_transfers : '—'}
+          hint={entry.free_transfers === 1 ? 'Extra moves cost −4 pts each' : entry.free_transfers > 1 ? 'Spend before the deadline' : 'Every move costs −4 pts'}
+        />
+        <Stat label="Squad value" value={formatPrice(squadValue(squad) * 10)} hint={`${squad.length} players · selling price may differ`} />
+        <Stat label="Expected points" value={formatPoints(totalXp)} hint={`Next fixture, FPL xP`} tone="accent" />
       </div>
 
-      {loading ? (
-        <div className="flex justify-center py-20">
-          <div className="w-8 h-8 animate-spin rounded-full border-4 border-accent border-t-transparent" />
-        </div>
-      ) : (
-        <>
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
-            <Card>
-              <p className="text-sm font-medium text-muted uppercase tracking-wider">
-                Squad Size
-              </p>
-              <p className="text-3xl font-bold text-ink">
-                {entry && entry.squad_size ? entry.squad_size : '—'}
-              </p>
-            </Card>
-            <Card>
-              <p className="text-sm font-medium text-muted uppercase tracking-wider">
-                Bank
-              </p>
-              <p className="text-3xl font-bold text-ink">
-                {entry && entry.bank != null ? '£' + entry.bank.toFixed(1) + 'm' : '—'}
-              </p>
-            </Card>
-            <Card>
-              <p className="text-sm font-medium text-muted uppercase tracking-wider">
-                Free Transfers
-              </p>
-              <p className="text-3xl font-bold text-ink">
-                {entry && entry.free_transfers != null ? entry.free_transfers : '—'}
-              </p>
-            </Card>
-            <Card>
-              <p className="text-sm font-medium text-muted uppercase tracking-wider">
-                Latest Plan
-              </p>
-              <p className="text-3xl font-bold text-ink">Via /agent</p>
-            </Card>
-          </div>
-
-          <Card>
-            <h3 className="text-lg font-display font-bold text-ink mb-4 flex items-center gap-2">
-              Squad Picks
-            </h3>
-            {picks.length > 0 ? (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-border bg-slate-light">
-                      <th className="px-4 py-3 text-sm font-semibold text-muted">
-                        Player
-                      </th>
-                      <th className="px-4 py-3 text-sm font-semibold text-muted">
-                        Element
-                      </th>
-                      <th className="px-4 py-3 text-sm font-semibold text-muted">
-                        Position
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {picks.map((p) => (
-                      <tr
-                        key={p.element}
-                        className="border-b border-border/50"
-                      >
-                        <td className="px-4 py-3 text-slate-600">
-                          {playerName(p.element)}
-                        </td>
-                        <td className="px-4 py-3 text-slate-600">
-                          {p.element}
-                        </td>
-                        <td className="px-4 py-3 text-slate-600">
-                          {p.position}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <p className="text-muted text-center py-8">
-                No squad data available.
-              </p>
-            )}
-          </Card>
-        </>
+      {plannedEvent && (
+        <p className="flex items-start gap-2 text-sm text-muted">
+          <CalendarClock size={16} className="shrink-0 mt-0.5" aria-hidden="true" />
+          <span>
+            Planning for <strong className="text-ink">Gameweek {plannedEvent.id}</strong> · deadline {formatDeadline(plannedEvent.deadline_time)}
+          </span>
+        </p>
       )}
+
+      {unavailable.length > 0 && (
+        <Alert tone="warning" title={`${unavailable.length} squad player${unavailable.length > 1 ? 's' : ''} may not play`}>
+          <ul className="mt-1 space-y-1 list-disc pl-4">
+            {unavailable.map((p) => (
+              <li key={p.id}>
+                <span className="font-semibold">{p.web_name}</span>
+                <span className="ml-1 text-amber-800">— {availability(p).label}</span>
+                {p.news && <span className="ml-1 opacity-80">{p.news}</span>}
+              </li>
+            ))}
+          </ul>
+        </Alert>
+      )}
+
+      {/* ── Squad ─────────────────────────────────────────────────── */}
+      <Section
+        title="Squad"
+        subtitle={`Grouped by position · price, form and FPL expected points · fixture difficulty (1 easy – 5 hard) for GW${plannedEvent?.id ?? ''}`}
+        flush
+      >
+        <SquadTable players={squad} teams={teams} fixturesMap={fixturesMap} caption={`Squad for entry ${entryId}`} />
+      </Section>
+
+      {/* ── Captain quick pick ───────────────────────────────────── */}
+      <Section
+        title="Quick captain pick"
+        subtitle="Ranked by FPL expected points for the next fixture, easier fixture as tie-break. The weekly plan refines this for form and opposition."
+      >
+        {captainPicks.length === 0 ? (
+          <EmptyState title="No fit players to rank" />
+        ) : (
+          <ol className="grid sm:grid-cols-3 gap-3">
+            {captainPicks.map(({ player, fx }, i) => (
+              <li key={player.id} className={`card-flat flex items-center gap-3 ${i === 0 ? 'border-accent ring-1 ring-accent' : ''}`}>
+                <span className="w-8 h-8 rounded-full bg-accent text-white font-bold text-sm flex items-center justify-center shrink-0">{i + 1}</span>
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold text-ink truncate">
+                    {player.web_name}
+                    {i === 0 && <Badge tone="accent" className="ml-1.5">Captain</Badge>}
+                  </p>
+                  <p className="text-xs text-muted flex items-center gap-1.5">
+                    {fx ? (
+                      <>
+                        {fx.opponent} <span>({fx.venue})</span> <FdrBadge n={fx.difficulty} />
+                      </>
+                    ) : (
+                      'No fixture'
+                    )}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-lg font-bold text-ink">{formatPoints(player.ep_next)}</p>
+                  <p className="text-2xs text-muted uppercase tracking-wider">xP</p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        )}
+        <p className="mt-4 text-xs text-muted flex items-start gap-2">
+          <UserRound size={14} className="shrink-0 mt-0.5" aria-hidden="true" />
+          Vice-captain: pick the second player here from a different club so a late withdrawal doesn’t void your armband.
+        </p>
+      </Section>
+
+      <p className="text-xs text-muted text-center">
+        Squad read from the public FPL API — no login required. Last viewed entry is remembered in this browser only.
+      </p>
     </div>
+  );
+}
+
+function ChangeTeamForm({ initial = '', onSubmit, onCancel, autoFocus = false }) {
+  const [value, setValue] = useState(initial);
+  const [invalid, setInvalid] = useState(false);
+  const id = React.useId();
+  return (
+    <form
+      className="card flex flex-col sm:flex-row sm:items-end gap-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const n = parseInt(value, 10);
+        if (!Number.isFinite(n) || n <= 0) {
+          setInvalid(true);
+          return;
+        }
+        onSubmit(n);
+      }}
+    >
+      <div className="flex-1">
+        <label htmlFor={id} className="field-label">
+          FPL entry ID
+        </label>
+        <input
+          id={id}
+          type="text"
+          inputMode="numeric"
+          autoFocus={autoFocus}
+          value={value}
+          onChange={(e) => {
+            setValue(e.target.value);
+            setInvalid(false);
+          }}
+          placeholder="e.g. 123456"
+          aria-invalid={invalid}
+          className="input-field max-w-xs"
+        />
+      </div>
+      <div className="flex gap-2">
+        <button type="submit" className="btn btn-primary btn-sm">
+          Load team
+        </button>
+        {onCancel && (
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onCancel}>
+            Cancel
+          </button>
+        )}
+      </div>
+    </form>
   );
 }

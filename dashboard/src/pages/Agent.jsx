@@ -1,195 +1,249 @@
-import React, { useState, useEffect } from 'react';
-import { Card, Skeleton } from '../components/Card';
-import { WORKER_URL } from '../lib/api';
-import { Activity, Bot, ShieldCheck, AlertTriangle } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { api, WORKER_URL } from '../lib/api';
+import { useBootstrap, nextEvent, formatPoints } from '../lib/fpl';
+import { Alert, Badge, EmptyState, PageHeader, Section, Skeleton, Stat } from '../components/ui';
+import { Bot, CalendarClock, ShieldCheck } from 'lucide-react';
 
-const WORKER_PLAN = `${WORKER_URL}/api/plan`;
+const CHIP_LABEL = { Wildcard: 'Wildcard', 'Free Hit': 'Free Hit', 'Bench Boost': 'Bench Boost', 'Triple Captain': 'Triple Captain' };
 
 export function AgentPage() {
+  const navigate = useNavigate();
+  const { data: bootstrap } = useBootstrap();
   const [descriptor, setDescriptor] = useState(null);
   const [plan, setPlan] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
+  const [planState, setPlanState] = useState('loading'); // loading | ready | missing | error
+  const [planError, setPlanError] = useState('');
 
-  // Load the public agent-network descriptor (conformance requirement).
+  // Public agent-network descriptor (conformance artifact for the challenge).
   useEffect(() => {
     fetch('/agent-network.json')
       .then((r) => (r.ok ? r.json() : null))
       .then(setDescriptor)
-      .catch((err) => setError(`Failed to load agent descriptor: ${err.message}`));
+      .catch(() => setDescriptor(null));
   }, []);
 
-  // Load the latest published plan from the Worker.
   useEffect(() => {
     let cancelled = false;
-    fetch(WORKER_PLAN)
-      .then((r) => {
-        if (!r.ok) {
-          if (r.status === 404) {
-            return null;
-          }
-          throw new Error(`Worker returned ${r.status}`);
-        }
-        return r.json();
-      })
+    api
+      .plan()
       .then((data) => {
-        if (!cancelled) setPlan(data);
+        if (cancelled) return;
+        setPlan(data);
+        setPlanState('ready');
       })
-      .catch((err) => setError(`Failed to load plan: ${err.message}`));
+      .catch((err) => {
+        if (cancelled) return;
+        setPlanError(err.message);
+        setPlanState(String(err.message).includes('404') ? 'missing' : 'error');
+      });
     return () => {
       cancelled = true;
     };
   }, []);
 
+  const plannedEvent = useMemo(() => nextEvent(bootstrap?.events || []), [bootstrap]);
+  const isStale = Boolean(plan && plannedEvent && Number(plan.gameweek) < Number(plannedEvent.id));
+  const reasons = useMemo(
+    () => (plan?.rationale_summary ? plan.rationale_summary.split(/\s*\|\s*/).filter(Boolean) : []),
+    [plan],
+  );
+
   const agents = descriptor?.agents || [];
   const manager = agents.find((a) => a.type === 'manager');
   const specialists = agents.filter((a) => a.type === 'specialist');
 
-  function planSummary(plan) {
-    if (!plan) return null;
-    const gw = plan.gameweek || '—';
-    const chip = plan.chip && plan.chip.chip ? plan.chip.chip : plan.chip ? 'hold' : null;
-    const captain = plan.captain && plan.captain.player ? plan.captain.player : null;
-    const transfers = plan.transfers || [];
-    const rationale = plan.rationale_summary || '—';
-    return (
-      <div className="space-y-3 text-sm">
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-          <div className="bg-slate-light rounded-xl p-3">
-            <p className="text-xs font-medium text-muted uppercase tracking-wider">Gameweek</p>
-            <p className="text-lg font-bold text-ink">{gw}</p>
-          </div>
-          <div className="bg-slate-light rounded-xl p-3">
-            <p className="text-xs font-medium text-muted uppercase tracking-wider">Chip</p>
-            <p className="text-lg font-bold text-ink">{chip || 'Hold'}</p>
-          </div>
-          <div className="bg-slate-light rounded-xl p-3">
-            <p className="text-xs font-medium text-muted uppercase tracking-wider">Captain</p>
-            <p className="text-lg font-bold text-ink">{captain || 'none'}</p>
-          </div>
-          <div className="bg-slate-light rounded-xl p-3">
-            <p className="text-xs font-medium text-muted uppercase tracking-wider">Transfers</p>
-            <p className="text-lg font-bold text-ink">{transfers.length}</p>
-          </div>
-        </div>
-        <div className="bg-white border border-border rounded-xl p-4">
-          <p className="text-xs font-medium text-muted uppercase tracking-wider mb-1">Rationale</p>
-          <p className="text-sm text-ink">{rationale}</p>
-        </div>
-      </div>
-    );
-  }
+  const chipLabel = plan?.chip?.chip ? CHIP_LABEL[plan.chip.chip] || plan.chip.chip : plan ? 'Hold' : '—';
 
   return (
-    <div>
-      <div className="mb-8">
-        <h1 className="text-4xl font-display font-bold text-ink flex items-center gap-3">
-          <Bot size={32} className="text-accent" />
-          FPL.bot Agentic Site
-        </h1>
-        <p className="text-muted mt-2">
-          Public agentic website for the Open Agentic Web Challenge. Declared in{' '}
-          <code className="text-sm bg-slate-light px-1.5 py-0.5 rounded">/agent-network.json</code>,
-          runnable and observable in the browser, callable by other agents via the Worker API.
-        </p>
-      </div>
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Weekly Plan"
+        title="The gameweek plan"
+        subtitle="Chip timing, transfers and captaincy computed by the FPL.bot agent — published with the reasoning behind each call. Recommendations only; nothing is ever changed on your FPL account."
+      >
+        {plannedEvent && (
+          <Badge tone="neutral" className="px-3 py-1.5 text-xs">
+            <CalendarClock size={14} aria-hidden="true" /> Next deadline: GW {plannedEvent.id}
+          </Badge>
+        )}
+      </PageHeader>
 
-      {error && (
-        <div className="mb-6 p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-sm">
-          {error}
+      {planState === 'loading' && (
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+          {[0, 1, 2, 3, 4].map((i) => (
+            <Skeleton key={i} className="h-24" />
+          ))}
         </div>
       )}
 
-      {/* Agent network descriptor */}
-      <Card className="mb-8">
-        <h3 className="text-lg font-display font-bold text-ink mb-4 flex items-center gap-2">
-          <ShieldCheck size={20} className="text-accent" />
-          Agent Network (descriptor)
-        </h3>
-        {loading ? (
-          <div className="space-y-3">
-            <Skeleton className="h-4 w-1/3" />
-            <Skeleton className="h-4 w-1/2" />
-          </div>
-        ) : descriptor ? (
-          <div className="space-y-6">
-            <div className="bg-slate-light rounded-xl p-4">
-              <p className="text-xs font-medium text-muted uppercase tracking-wider mb-1">Network</p>
-              <p className="text-sm font-semibold text-ink">{descriptor.network?.id}</p>
-              <p className="text-sm text-muted mt-1">
-                Default mode: {descriptor.safety?.defaultMode}
-              </p>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {manager && (
-                <Card className="p-4 border-transparent">
-                  <p className="text-xs font-medium text-muted uppercase tracking-wider mb-1">Manager</p>
-                  <p className="text-sm font-semibold text-ink">{manager.name}</p>
-                  <p className="text-xs text-muted mt-1">{manager.description}</p>
-                  <p className="text-xs font-mono text-muted mt-2">
-                    {manager.invocation?.endpoint}
-                  </p>
-                </Card>
-              )}
-              {specialists.map((a) => (
-                <Card key={a.id} className="p-4 border-transparent">
-                  <p className="text-xs font-medium text-muted uppercase tracking-wider mb-1">Specialist</p>
-                  <p className="text-sm font-semibold text-ink">{a.name}</p>
-                  <p className="text-xs text-muted mt-1">{a.description}</p>
-                  <div className="flex flex-wrap gap-1 mt-2">
-                    {(a.capabilities || []).map((c) => (
-                      <span key={c} className="text-[10px] px-2 py-0.5 rounded bg-accent/10 text-accent font-medium">
-                        {c}
-                      </span>
-                    ))}
-                  </div>
-                  <p className="text-xs font-mono text-muted mt-2">{a.invocation?.endpoint}</p>
-                </Card>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <p className="text-muted">Loading descriptor…</p>
-        )}
-      </Card>
+      {planState === 'missing' && (
+        <EmptyState icon={Bot} title="No plan has been published yet">
+          The agent publishes a fresh plan each gameweek once its owner has run it for their entry. Check back nearer the
+          deadline, or{' '}
+          <button type="button" className="underline font-semibold text-accent" onClick={() => navigate('/#lookup')}>
+            explore your own squad
+          </button>
+          .
+        </EmptyState>
+      )}
 
-      {/* Latest plan */}
-      <Card className="mb-8">
-        <div className="flex items-center justify-between mb-4">
-          <div>
-            <h3 className="text-lg font-display font-bold text-ink flex items-center gap-2">
-              <Activity size={20} className="text-green-600" />
-              Latest Published Plan
-            </h3>
+      {planState === 'error' && (
+        <Alert tone="danger" title="Couldn’t load the published plan">
+          {planError} — <button type="button" className="underline font-semibold" onClick={() => window.location.reload()}>retry</button>
+        </Alert>
+      )}
+
+      {planState === 'ready' && plan && (
+        <>
+          {isStale && (
+            <Alert tone="warning" title={`This plan is for Gameweek ${plan.gameweek} — the next deadline is Gameweek ${plannedEvent?.id}`}>
+              A newer plan is published once the agent runs again. Fixture and form data may have changed since it was computed.
+            </Alert>
+          )}
+          {plan.placeholder_squad && (
+            <Alert tone="warning" title="Computed from a placeholder squad — not a personal plan">
+              No real entry could be read when this plan was produced, so treat the transfers as illustrative.
+            </Alert>
+          )}
+
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+            <Stat label="Gameweek" value={plan.gameweek ?? '—'} />
+            <Stat
+              label="Computed for"
+              value={plan.entry_id ? `Entry #${plan.entry_id}` : '—'}
+              hint={plan.squad_source === 'public-picks' ? 'Real squad (public data)' : plan.squad_source || ''}
+            />
+            <Stat label="Captain" value={plan.captain?.player || '—'} hint={plan.captain?.score != null ? `score ${formatPoints(plan.captain.score, 2)}` : ''} tone="accent" />
+            <Stat
+              label="Transfers"
+              value={plan.transfers?.length ?? 0}
+              hint={/hit/i.test(plan.rationale_summary || '') ? (plan.rationale_summary.match(/-?\d+pt hit/i) || [''])[0] : 'No points hit'}
+            />
+            <Stat label="Chip" value={chipLabel} hint={plan.chip?.why || (plan.chip ? '' : 'Hold — no chip improves the value')} />
+          </div>
+
+          <div className="grid lg:grid-cols-[1.2fr_1fr] gap-6 items-start">
+            <Section title="Transfers" subtitle={plan.transfers?.length ? 'Out → in, with the cost difference' : 'The agent recommends holding this week'} flush={Boolean(plan.transfers?.length)}>
+              {plan.transfers?.length ? (
+                <div className="overflow-x-auto">
+                  <table className="tbl">
+                    <caption className="sr-only">Transfers in the published plan</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Out</th>
+                        <th scope="col" aria-label="Replace with" />
+                        <th scope="col">In</th>
+                        <th scope="col" className="num">Cost</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {plan.transfers.map((t, i) => (
+                        <tr key={i}>
+                          <td className="text-muted line-through whitespace-nowrap">{t.player_out}</td>
+                          <td className="text-muted" aria-hidden="true">→</td>
+                          <td className="font-semibold text-ink whitespace-nowrap">{t.player_in}</td>
+                          <td className="num">
+                            {Math.abs(Number(t.cost_delta) || 0) < 0.05
+                              ? '£0.0m'
+                              : `${Number(t.cost_delta) > 0 ? '+' : '−'}£${Math.abs(Number(t.cost_delta)).toFixed(1)}m`}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <EmptyState title="No transfers recommended" />
+              )}
+            </Section>
+
+            <Section title="Why this plan" subtitle="The agent’s rationale, one point per line">
+              {reasons.length ? (
+                <ol className="space-y-2.5">
+                  {reasons.map((r, i) => (
+                    <li key={i} className="flex gap-3 text-sm">
+                      <span className="w-6 h-6 rounded-full bg-accent-soft text-accent text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
+                        {i + 1}
+                      </span>
+                      <span className="text-ink">{r}</span>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="text-sm text-muted">No rationale was published with this plan.</p>
+              )}
+              {Array.isArray(plan.chips_remaining) && (
+                <p className="mt-4 pt-4 border-t border-border text-xs text-muted">
+                  Chips still available for this entry:{' '}
+                  {plan.chips_remaining.length ? (
+                    <span className="font-medium text-ink">{plan.chips_remaining.map((c) => CHIP_LABEL[c] || c).join(', ')}</span>
+                  ) : (
+                    <span className="font-medium text-ink">none reported</span>
+                  )}
+                </p>
+              )}
+            </Section>
+          </div>
+
+          <details className="card-flat text-sm">
+            <summary className="font-semibold text-ink cursor-pointer">Running this plan for your own entry</summary>
+            <p className="mt-3 text-muted">
+              The dashboard reads published plans; the solver itself runs locally so your entry never leaves your machine
+              beyond public FPL reads. With the CLI installed, run{' '}
+              <code className="font-mono text-xs bg-neutral-soft px-1 rounded">fplbot agent plan --entry-id &lt;ID&gt;</code> for a dry
+              run, and publish with <code className="font-mono text-xs bg-neutral-soft px-1 rounded">--confirm</code> once{' '}
+              <code className="font-mono text-xs bg-neutral-soft px-1 rounded">FPLBOT_PUBLISH_URL</code> and{' '}
+              <code className="font-mono text-xs bg-neutral-soft px-1 rounded">FPLBOT_API_TOKEN</code> are set.
+            </p>
+          </details>
+        </>
+      )}
+
+      {/* ── Agent network (challenge conformance) ─────────────────── */}
+      <details className="card-flat text-sm">
+        <summary className="flex items-center gap-2 font-semibold text-ink cursor-pointer">
+          <ShieldCheck size={16} className="text-accent" aria-hidden="true" /> For developers — agent network descriptor
+        </summary>
+        {descriptor ? (
+          <div className="mt-4 space-y-4">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted">
+              <span className="font-mono text-xs">
+                {descriptor.name} · <code>{descriptor.network?.id}</code>
+              </span>
+              <span>Default mode: <strong className="text-ink">{descriptor.safety?.defaultMode || 'dry-run'}</strong></span>
+              <span>Spec: <code className="text-xs">{descriptor.spec}</code></span>
+            </div>
+            <div className="grid md:grid-cols-3 gap-3">
+              {[manager, ...specialists]
+                .filter(Boolean)
+                .map((a) => (
+                  <div key={a.id} className="card-flat">
+                    <p className="eyebrow">{a.type === 'manager' ? 'Manager' : 'Specialist'}</p>
+                    <p className="font-semibold text-ink mt-1">{a.name}</p>
+                    <p className="text-muted mt-1">{a.description}</p>
+                    <div className="flex flex-wrap gap-1 mt-2">
+                      {(a.capabilities || []).map((c) => (
+                        <Badge key={c} tone="accent">{c}</Badge>
+                      ))}
+                    </div>
+                    {a.invocation?.endpoint && (
+                      <p className="mt-2 text-2xs font-mono text-muted break-all">
+                        {a.invocation.method ? `${a.invocation.method} ` : ''}{a.invocation.endpoint}
+                      </p>
+                    )}
+                  </div>
+                ))}
+            </div>
             <p className="text-xs text-muted">
-              Served from Worker API ({WORKER_PLAN})
+              Machine-readable copy at <code className="font-mono">/agent-network.json</code>; plan data served from{' '}
+              <code className="font-mono">{WORKER_URL}/api/plan</code>.
             </p>
           </div>
-        </div>
-        {plan ? (
-          <>
-            {plan.stale || plan.session_available === false ? (
-              <div className="mb-4 p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-sm flex items-start gap-3">
-                <AlertTriangle size={18} className="mt-0.5" />
-                <div>
-                  <p className="font-medium">Public-data placeholder — not a personalised plan.</p>
-                  <p className="text-xs text-amber-700 mt-1">
-                    No authenticated FPL session is connected, so the Worker serves a public-data
-                    placeholder for GW {plan.gameweek || '—'}{' '}
-                    {plan.stale && `(${plan.current_gameweek != null ? `current GW is ${plan.current_gameweek}` : 'stale'})`.trim()}.
-                    Log in and publish a plan via
-                    <code className="font-mono">fplbot agent plan --entry-id &lt;ID&gt; --confirm</code> to see
-                    recommendations for your real squad.
-                  </p>
-                </div>
-              </div>
-            ) : null}
-            <div>{planSummary(plan)}</div>
-          </>
         ) : (
-          <p className="text-muted">No plan published yet. Publish one via the local engine.</p>
+          <p className="mt-3 text-muted">Descriptor unavailable right now.</p>
         )}
-      </Card>
+      </details>
     </div>
   );
 }

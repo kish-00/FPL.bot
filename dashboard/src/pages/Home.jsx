@@ -1,423 +1,244 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Card, Skeleton } from '../components/Card';
-import { api } from '../lib/api';
-import {
-  Activity,
-  Calendar,
-  TrendingUp,
-  TrendingDown,
-  Clock,
-  ShieldCheck,
-  Bot,
-  Users,
-} from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useBootstrap, useSavedEntryId, setSavedEntryId, nextEvent, formatDeadline, formatPrice, elementTypeOf, POS } from '../lib/fpl';
+import { Alert, Badge, Countdown, Section } from '../components/ui';
+import { ArrowRight, Clock, TrendingDown, TrendingUp, Wand2, ShieldCheck } from 'lucide-react';
+
+const SAMPLE_ENTRY = 123; // public entry used by the published demo plan
 
 export function HomePage() {
-  const [totalPlayers, setTotalPlayers] = useState(null);
-  const [upcomingGWs, setUpcomingGWs] = useState(null);
-  const [priceChanges, setPriceChanges] = useState(null);
-  const [systemHealth, setSystemHealth] = useState(null);
-  const [players, setPlayers] = useState([]);
-  const [gameweeks, setGameweeks] = useState([]);
-  const [plan, setPlan] = useState(null);
-  const [timeLeft, setTimeLeft] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
   const navigate = useNavigate();
+  const location = useLocation();
+  const { data: bootstrap, loading, error } = useBootstrap();
+  const savedEntryId = useSavedEntryId();
+  const [value, setValue] = useState('');
+  const [invalid, setInvalid] = useState(false);
+  const inputRef = useRef(null);
 
+  // "#lookup" (from the nav CTA) scrolls to and focuses the entry field.
   useEffect(() => {
-    let cancelled = false;
-    async function fetchData() {
-      try {
-        const bootstrap = await api.bootstrap();
-        const elements = bootstrap.elements || [];
-        if (!cancelled) setPlayers(elements);
-        if (!cancelled) setTotalPlayers(elements.length);
+    if (location.hash !== '#lookup') return;
+    const t = setTimeout(() => {
+      inputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      inputRef.current?.focus({ preventScroll: true });
+    }, 60);
+    return () => clearTimeout(t);
+  }, [location.hash]);
 
-        const events = bootstrap.events || [];
-        const upcoming = events.filter((gw) => !gw.finished);
-        if (!cancelled) setGameweeks(events);
-        if (!cancelled) setUpcomingGWs(upcoming.length);
+  const events = bootstrap?.events || [];
+  const elements = bootstrap?.elements || [];
+  const next = nextEvent(events);
 
-        try {
-          const p = await api.plan();
-          if (!cancelled) setPlan(p);
-        } catch {
-          // Plan not published yet — deadline/chips fall back to gameweek data below.
-        }
-
-        const risers = elements.filter((p) => (p.cost_change_event || 0) > 0).length;
-        const fallers = elements.filter((p) => (p.cost_change_event || 0) < 0).length;
-        if (!cancelled) setPriceChanges(`${risers} up / ${fallers} down`);
-
-        const health = await api.health();
-        if (!cancelled) setSystemHealth(health.status || 'unknown');
-      } catch (err) {
-        if (!cancelled) setError('Failed to load dashboard data. Is the Worker API running?');
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
+  const submit = (e) => {
+    e.preventDefault();
+    const n = parseInt(value, 10);
+    if (!Number.isFinite(n) || n <= 0) {
+      setInvalid(true);
+      return;
     }
-
-    fetchData();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // ── Countdown to the approaching deadline ──────────────────────────────
-  const nextGw = gameweeks.find((gw) => !gw.finished && gw.is_next) || gameweeks.find((gw) => !gw.finished);
-  const deadline = plan?.deadline || nextGw?.deadline_time;
-  const deadlineLabel = nextGw ? `GW ${nextGw.id} deadline` : 'Next deadline';
-
-  useEffect(() => {
-    if (!deadline) return;
-    const tick = () => {
-      const diff = new Date(deadline).getTime() - Date.now();
-      setTimeLeft(diff > 0 ? diff : 0);
-    };
-    tick();
-    const interval = setInterval(tick, 1000);
-    return () => clearInterval(interval);
-  }, [deadline]);
-
-  const formatCountdown = (ms) => {
-    if (!ms || ms <= 0) return '00:00:00';
-    const totalSeconds = Math.floor(ms / 1000);
-    const days = Math.floor(totalSeconds / 86400);
-    const hours = Math.floor((totalSeconds % 86400) / 3600);
-    const minutes = Math.floor((totalSeconds % 3600) / 60);
-    const seconds = totalSeconds % 60;
-    if (days > 0) {
-      return `${days}d ${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-    }
-    return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+    setInvalid(false);
+    setSavedEntryId(n);
+    navigate(`/entry/${n}`);
   };
 
   const changeOf = (p) => Number(p.cost_change_event || p.cost_change_start || 0);
-  const allRising = players.filter((p) => changeOf(p) > 0).sort((a, b) => changeOf(b) - changeOf(a));
-  const allFalling = players.filter((p) => changeOf(p) < 0).sort((a, b) => changeOf(a) - changeOf(b));
-  const rising = allRising.slice(0, 6);
-  const falling = allFalling.slice(0, 6);
+  const risers = elements
+    .filter((p) => changeOf(p) > 0 && elementTypeOf(p))
+    .sort((a, b) => changeOf(b) - changeOf(a))
+    .slice(0, 6);
+  const fallers = elements
+    .filter((p) => changeOf(p) < 0 && elementTypeOf(p))
+    .sort((a, b) => changeOf(a) - changeOf(b))
+    .slice(0, 6);
 
-  const chipsRemaining = plan?.chips_remaining || [];
-  const recommendedChip = plan?.chip;
-
-  const statCards = [
-    {
-      key: 'total-players',
-      label: 'Total Players',
-      value: totalPlayers,
-      icon: Users,
-      color: 'bg-blue-100 text-blue-600',
-      loaded: totalPlayers !== null,
-    },
-    {
-      key: 'upcoming-gws',
-      label: 'Upcoming GWs',
-      value: upcomingGWs,
-      icon: Calendar,
-      color: 'bg-green-100 text-green-600',
-      loaded: upcomingGWs !== null,
-    },
-    {
-      key: 'price-changes',
-      label: 'Price Changes',
-      value: priceChanges,
-      icon: TrendingUp,
-      color: 'bg-purple-100 text-purple-600',
-      loaded: priceChanges !== null,
-    },
-    {
-      key: 'system-health',
-      label: 'System Health',
-      value: systemHealth,
-      icon: Activity,
-      color: 'bg-orange-100 text-orange-600',
-      loaded: systemHealth !== null,
-    },
-  ];
-
-  if (error) {
-    return (
-      <div className="space-y-6">
-        <div className="bg-amber-50 border border-amber-200 rounded-xl p-6">
-          <h2 className="text-lg font-bold text-amber-900">Dashboard unavailable</h2>
-          <p className="text-amber-800 mt-2">{error}</p>
-          <p className="text-sm text-amber-700 mt-2">
-            The Worker API may be down. Try again later or run locally:
-            <br />
-            <code className="font-mono text-sm">fplbot agent plan --gameweek 17 --confirm</code>
-          </p>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div>
-      <div className="mb-8">
-        <h1 className="text-4xl font-display font-bold text-ink">FPL.bot</h1>
-        <p className="text-muted mt-2">
-          Autonomous Fantasy Premier League agent — transfers, captaincy, chip timing, and gameweek
-          plans with explainable rationales. Powered by CBC MILP optimization and live FPL data.
-        </p>
-        <p className="text-muted mt-2">
-          <a
-            href="/agent"
-            className="text-accent hover:underline font-medium"
-          >
-            View the public agentic site →
-          </a>
-        </p>
-      </div>
-
-      {/* ── Deadline countdown (prominent) ────────────────────────────── */}
-      <Card className="border-accent/20 mb-8">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <h3 className="text-lg font-display font-bold text-ink flex items-center gap-2">
-              <Clock size={20} className="text-accent" />
-              {deadlineLabel}
-            </h3>
-            <p className="text-muted mt-1">
-              {timeLeft == null
-                ? 'Deadline data loading…'
-                : timeLeft === 0
-                  ? 'Deadline passed'
-                  : `Transfer deadline in ${formatCountdown(timeLeft)}`}
-            </p>
-          </div>
-          <div className="text-right">
-            <div className="text-3xl font-mono font-bold text-ink">{formatCountdown(timeLeft)}</div>
-            <p className="text-xs text-muted mt-1">{timeLeft == null ? '…' : timeLeft === 0 ? 'passed' : 'up to kickoff'}</p>
-          </div>
-        </div>
-      </Card>
-
-      {loading ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-          {statCards.map((s) => (
-            <Card key={s.key} className="border-transparent">
-              <Skeleton className="h-16 w-24 mb-4" />
-              <Skeleton className="h-8 w-32" />
-            </Card>
-          ))}
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-          {statCards.map((s) => {
-            const Icon = s.icon;
-            return (
-              <Card key={s.key} className="border-transparent">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm font-medium text-muted">{s.label}</p>
-                    <p className="text-2xl font-bold text-ink">
-                      {s.value !== null && s.value !== undefined ? s.value : '—'}
-                    </p>
-                  </div>
-                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${s.color}`}>
-                    <Icon size={20} />
-                  </div>
-                </div>
-              </Card>
-            );
-          })}
-        </div>
-      )}
-
-      {/* ── Players moving in value (must-have + falling) ─────────────── */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-8">
-        <Card>
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-lg font-display font-bold text-ink flex items-center gap-2">
-              <TrendingUp size={20} className="text-green-600" />
-              'Must Have' — Rising in Value
-            </h3>
-            <span className="text-xs font-medium text-green-600 bg-green-50 px-2 py-1 rounded">
-              {allRising.length} risers
-            </span>
-          </div>
-          {rising.length === 0 ? (
-            <p className="text-sm text-muted text-center py-4">No price risers right now.</p>
-          ) : (
-            <ul className="space-y-3">
-              {rising.map((p) => (
-                <li key={p.id} className="flex items-center justify-between gap-3 py-2 border-b border-border/50 last:border-0">
-                  <div className="flex items-center gap-3">
-                    <span className="font-medium text-ink">{p.web_name}</span>
-                    <span className="text-xs text-muted">{p.position} • {p.team_name}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-mono text-green-600">+£{(changeOf(p) / 10).toFixed(1)}m</span>
-                    <span className="text-xs font-mono text-muted">£{p.price}</span>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-
-        <Card>
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-lg font-display font-bold text-ink flex items-center gap-2">
-              <TrendingDown size={20} className="text-rose-600" />
-              Falling in Value
-            </h3>
-            <span className="text-xs font-medium text-rose-600 bg-rose-50 px-2 py-1 rounded">
-              {allFalling.length} fallers
-            </span>
-          </div>
-          {falling.length === 0 ? (
-            <p className="text-sm text-muted text-center py-4">No price fallers right now.</p>
-          ) : (
-            <ul className="space-y-3">
-              {falling.map((p) => (
-                <li key={p.id} className="flex items-center justify-between gap-3 py-2 border-b border-border/50 last:border-0">
-                  <div className="flex items-center gap-3">
-                    <span className="font-medium text-ink">{p.web_name}</span>
-                    <span className="text-xs text-muted">{p.position} • {p.team_name}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-mono text-rose-600">-£{Math.abs(changeOf(p) / 10).toFixed(1)}m</span>
-                    <span className="text-xs font-mono text-muted">£{p.price}</span>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-      </div>
-
-      {/* ── Chip strategy ─────────────────────────────────────────────── */}
-      <Card className="mb-8">
-        <h3 className="text-lg font-display font-bold text-ink mb-4 flex items-center gap-2">
-          <ShieldCheck size={20} className="text-accent" />
-          Chip Strategy
-        </h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div>
-            <p className="text-sm font-medium text-muted mb-2">Available chips</p>
-            <div className="flex flex-wrap gap-2">
-              {chipsRemaining.length > 0 ? (
-                chipsRemaining.map((chip) => (
-                  <span key={chip} className="px-3 py-1.5 rounded-full border border-border text-xs font-medium bg-white text-ink">
-                    {chip}
-                  </span>
-                ))
-              ) : (
-                <span className="text-xs text-muted">No chip data published yet</span>
-              )}
-            </div>
-          </div>
-          <div>
-            <p className="text-sm font-medium text-muted mb-2">Agent recommendation</p>
-            <div className="bg-slateLight rounded-xl p-4 border border-border">
-              {recommendedChip ? (
-                <>
-                  <p className="text-sm font-medium text-ink">
-                    {recommendedChip.chip ? (
-                      <>
-                        Use <span className="font-bold">{recommendedChip.chip}</span>
-                      </>
-                    ) : (
-                      'Hold all chips'
-                    )}
-                  </p>
-                  {recommendedChip.why && (
-                    <p className="text-xs text-muted mt-1">{recommendedChip.why}</p>
-                  )}
-                  {recommendedChip.expected_value != null && (
-                    <p className="text-xs text-muted mt-1">
-                      Expected uplift: +{((recommendedChip.expected_value || 0) - (recommendedChip.baseline_value || 0)).toFixed(1)} pts
-                    </p>
-                  )}
-                </>
-              ) : (
-                <p className="text-sm text-muted">No chip recommendation published yet.</p>
-              )}
-            </div>
-          </div>
-        </div>
-      </Card>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-        <Card>
-          <h3 className="text-lg font-display font-bold text-ink mb-4 flex items-center gap-2">
-            <Bot size={20} className="text-accent" />
-            About the Agent
-          </h3>
-          <div className="space-y-3 text-sm">
-            <p className="text-muted">
-              FPL.bot is an autonomous agent for Fantasy Premier League management. It observes live
-              FPL data, orients to your squad state, decides transfers/captaincy/chips with
-              explainable rationales, and acts by publishing a weekly plan.
-            </p>
-            <p className="text-muted">
-              The public agentic site at <a href="/agent" className="text-accent hover:underline">/agent</a>
-              declares a conforming <code className="text-xs bg-slate-light px-1.5 rounded">agent-network.json</code>
-              descriptor and serves the latest plan via the Worker API.
-            </p>
-          </div>
-        </Card>
-
-        <Card>
-          <h3 className="text-lg font-display font-bold text-ink mb-4 flex items-center gap-2">
-            <Activity size={20} className="text-accent" />
-            System Status
-          </h3>
-          <div className="space-y-4">
-            <div className="flex items-center justify-between py-2 border-b border-border/50 last:border-0">
-              <span className="text-sm text-muted">Worker API</span>
-              <span className="text-xs font-medium">
-                {systemHealth === 'ok' ? 'Online' : 'Offline'}
+  const movers = (list, tone) =>
+    list.length === 0 ? (
+      <p className="text-sm text-muted text-center py-6">Nothing moving right now.</p>
+    ) : (
+      <ul className="divide-y divide-border/70">
+        {list.map((p) => (
+          <li key={p.id} className="flex items-center justify-between gap-3 py-2.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="font-semibold text-ink truncate">{p.web_name}</span>
+              <span className="text-xs text-muted whitespace-nowrap">
+                {POS[elementTypeOf(p)]?.code} · {p.team_name}
               </span>
             </div>
-            <div className="flex items-center justify-between py-2 border-b border-border/50 last:border-0">
-              <span className="text-sm text-muted">CBC Solver</span>
-              <span className="text-xs font-medium text-muted">Available (agent-side)</span>
+            <div className="flex items-center gap-2 shrink-0">
+              <Badge tone={tone}>{tone === 'success' ? '+' : '−'}£{(Math.abs(changeOf(p)) / 10).toFixed(1)}m</Badge>
+              <span className="text-sm text-ink font-medium w-12 text-right">{formatPrice(p.now_cost).replace('m', '')}</span>
             </div>
-            <div className="flex items-center justify-between py-2 border-b border-border/50 last:border-0">
-              <span className="text-sm text-muted">ML Models</span>
-              <span className="text-xs font-medium text-muted">Available (agent-side)</span>
-            </div>
-          </div>
-        </Card>
-      </div>
+          </li>
+        ))}
+      </ul>
+    );
 
-      {/* ── Look up an FPL entry ── */}
-      <Card className="mb-8">
-        <h3 className="text-lg font-display font-bold text-ink mb-4 flex items-center gap-2">
-          <Bot size={20} className="text-accent" />
-          Look Up an Entry
-        </h3>
-        <p className="text-sm text-muted mb-4">
-          View a public FPL entry's squad, bank, and free transfers via the Worker's
-          <code className="text-xs bg-slate-light px-1.5 rounded">/api/entry/{'{' + 'id' + '}'}</code> proxy.
-        </p>
-        <div className="flex flex-col sm:flex-row gap-3 max-w-sm">
-          <input
-            id="entry-id"
-            type="number"
-            placeholder="Entry ID (e.g. 123456)"
-            className="flex-1 px-3 py-2 border border-border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-accent"
+  return (
+    <div className="space-y-8">
+      {error && (
+        <Alert tone="danger" title="Couldn't load live FPL data">
+          The data service didn't respond. <button type="button" className="underline font-semibold" onClick={() => window.location.reload()}>Try again</button> —
+          your entry ID lookup may still work.
+        </Alert>
+      )}
+
+      {/* ── Hero: identify yourself, see the deadline ───────────────── */}
+      <section className="grid lg:grid-cols-[1.5fr_1fr] gap-6" aria-labelledby="hero-title">
+        <div className="relative overflow-hidden rounded-2xl bg-accent text-white p-6 sm:p-10 shadow-card">
+          <div
+            className="pointer-events-none absolute -top-24 -right-16 w-72 h-72 rounded-full opacity-25 blur-3xl"
+            style={{ background: 'radial-gradient(circle, #00e07a 0%, transparent 70%)' }}
+            aria-hidden="true"
           />
-          <button
-            onClick={() => {
-              const id = document.getElementById('entry-id');
-              if (id?.value) navigate(`/entry/${id.value}`);
-            }}
-            className="btn-primary px-4"
-          >
-            Go
-          </button>
-          <p className="text-xs text-muted mt-2">
-            Uses the Worker's public /api/entry/{'{' + 'id' + '}'} proxy — no authentication needed.
+          <div className="relative">
+            <p className="text-xs font-semibold uppercase tracking-wider text-white/70">Free · No login · Live FPL data</p>
+            <h1 id="hero-title" className="page-title text-white mt-3 max-w-2xl">
+              Plan the gameweek with your actual squad
+            </h1>
+            <p className="mt-3 text-white/85 max-w-xl text-base">
+              Type your FPL entry ID to see your team the way FPL.bot sees it: transfers priced with hit
+              costs, a captain picked by expected points, and a plan that explains itself.
+            </p>
+
+            <form onSubmit={submit} className="mt-7 max-w-xl" noValidate>
+              <label htmlFor="lookup" className="block text-sm font-semibold text-white">
+                FPL entry ID
+              </label>
+              <div className="mt-2 flex flex-col sm:flex-row gap-3">
+                <input
+                  ref={inputRef}
+                  id="lookup"
+                  name="entry"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  placeholder="e.g. 123456"
+                  value={value}
+                  onChange={(e) => {
+                    setValue(e.target.value);
+                    setInvalid(false);
+                  }}
+                  aria-invalid={invalid}
+                  aria-describedby="lookup-help"
+                  className="input-field flex-1 bg-white/95 border-transparent text-ink placeholder:text-muted/80"
+                />
+                <button type="submit" className="btn btn-primary btn-lg bg-white text-accent hover:bg-white/90 sm:w-auto">
+                  Find my team <ArrowRight size={18} aria-hidden="true" />
+                </button>
+              </div>
+              <p id="lookup-help" className={`mt-2 text-xs ${invalid ? 'text-amber-200 font-semibold' : 'text-white/70'}`}>
+                {invalid
+                  ? 'Enter the number from your team URL — digits only.'
+                  : 'It’s the number in the URL on the FPL “Points” page (…/entry/123456/event/…). Remembered only in this browser.'}
+              </p>
+              <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-white/70">
+                {savedEntryId && (
+                  <Link to={`/entry/${savedEntryId}`} className="inline-flex items-center gap-1 font-semibold text-white underline underline-offset-2">
+                    Continue with entry #{savedEntryId} <ArrowRight size={12} aria-hidden="true" />
+                  </Link>
+                )}
+                <button
+                  type="button"
+                  onClick={() => navigate(`/entry/${SAMPLE_ENTRY}`)}
+                  className="underline underline-offset-2 hover:text-white"
+                >
+                  Try the example team
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <div className="card flex flex-col justify-between gap-4">
+          <div>
+            <p className="eyebrow flex items-center gap-2">
+              <Clock size={14} aria-hidden="true" /> Next deadline
+            </p>
+            {next ? (
+              <>
+                <p className="mt-2 text-2xl font-bold text-ink font-display">Gameweek {next.id}</p>
+                <p className="text-sm text-muted mt-0.5">{formatDeadline(next.deadline_time)} · your local time</p>
+              </>
+            ) : (
+              <p className="mt-2 text-lg text-muted">{loading ? 'Loading gameweek…' : 'No upcoming deadline found'}</p>
+            )}
+          </div>
+          <div>
+            {next && <Countdown to={next.deadline_time} />}
+          </div>
+          <p className="text-xs text-muted border-t border-border pt-4">
+            Plans roll forward to the next gameweek automatically once a deadline passes.
           </p>
         </div>
-      </Card>
+      </section>
+
+      {/* ── What you get ─────────────────────────────────────────────── */}
+      <section aria-labelledby="what-title">
+        <h2 id="what-title" className="sr-only">What FPL.bot does</h2>
+        <div className="grid md:grid-cols-3 gap-4">
+          {[
+            {
+              icon: ArrowRight,
+              title: 'Transfers that respect the rules',
+              body: 'Free transfers first, then −4 points for each extra move. Moves you can’t afford, or that lose points, are never suggested.',
+              to: savedEntryId ? '/transfers' : '/transfers',
+            },
+            {
+              icon: ShieldCheck,
+              title: 'Captain by expected points',
+              body: 'Your squad ranked by FPL’s expected points for the next fixture — with the difficulty rating shown next to every pick.',
+              to: savedEntryId ? `/entry/${savedEntryId}` : '/#lookup',
+            },
+            {
+              icon: Wand2,
+              title: 'A weekly plan, with reasons',
+              body: 'Chip timing, transfers and captaincy published each gameweek with the reasoning behind every call.',
+              to: '/agent',
+            },
+          ].map(({ icon: Icon, title, body, to }) => (
+            <Link key={title} to={to} className="card flex gap-4 items-start hover:shadow-card-hover transition-shadow">
+              <span className="w-10 h-10 rounded-lg bg-accent-soft text-accent flex items-center justify-center shrink-0">
+                <Icon size={20} aria-hidden="true" />
+              </span>
+              <div>
+                <h3 className="font-bold text-ink">{title}</h3>
+                <p className="text-sm text-muted mt-1">{body}</p>
+              </div>
+            </Link>
+          ))}
+        </div>
+      </section>
+
+      {/* ── Price movers (live, league-wide) ────────────────────────── */}
+      <section className="grid lg:grid-cols-2 gap-4" aria-label="Price changes this gameweek">
+        <Section title="Rising in value" subtitle="Price changes this gameweek — selling now locks in the profit" flush>
+          {loading ? (
+            <div className="px-5 pb-5 space-y-2">{[0, 1, 2, 3].map((i) => <div key={i} className="skeleton h-8" />)}</div>
+          ) : (
+            <div className="px-5 pb-4">{movers(risers, 'success')}</div>
+          )}
+        </Section>
+        <Section title="Falling in value" subtitle="Consider selling before the next drop" flush>
+          {loading ? (
+            <div className="px-5 pb-5 space-y-2">{[0, 1, 2, 3].map((i) => <div key={i} className="skeleton h-8" />)}</div>
+          ) : (
+            <div className="px-5 pb-4">{movers(fallers, 'danger')}</div>
+          )}
+        </Section>
+      </section>
+
+      {/* ── New players ─────────────────────────────────────────────── */}
+      <section className="card-flat flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h2 className="section-title">New to FPL and building a first squad?</h2>
+          <p className="text-sm text-muted mt-1">
+            The squad builder drafts a £100m starting XV from scratch — a quick preview, not a personal plan.
+          </p>
+        </div>
+        <Link to="/squad" className="btn btn-secondary btn-sm shrink-0">
+          Open squad builder <ArrowRight size={14} aria-hidden="true" />
+        </Link>
+      </section>
     </div>
   );
 }

@@ -1,403 +1,407 @@
-import React, { useState, useEffect } from 'react';
-import { Card } from '../components/Card';
-import { api } from '../lib/api';
-import { formatPrice, formatPoints, positionColor, positionShort } from '../lib/utils';
-import { Loader, ArrowRight, TrendingUp, Bot } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import {
+  useBootstrap,
+  useEntry,
+  useFixtures,
+  useSavedEntryId,
+  setSavedEntryId,
+  indexPlayers,
+  teamMap,
+  fixturesForEvent,
+  nextEvent,
+  squadValue,
+  availability,
+  fixtureForTeam,
+  formatPoints,
+  formatPrice,
+  POS,
+  elementTypeOf,
+  POS_TONE,
+} from '../lib/fpl';
+import { Alert, EmptyState, FdrBadge, PageHeader, Section, Spinner, Stat } from '../components/ui';
+import { SquadTable } from '../components/SquadTable';
+import { ArrowRight, Lightbulb, Search, TrendingUp } from 'lucide-react';
 
-export function TransfersPage() {
-  const [players, setPlayers] = useState([]);
-  const [entry, setEntry] = useState(null);
-  const [entryId, setEntryId] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [entryLoading, setEntryLoading] = useState(true);
-  const [optimizing, setOptimizing] = useState(false);
-  const [error, setError] = useState(null);
-  const [result, setResult] = useState(null);
+const HIT_COST = 4;
+const MIN_NET_GAIN = 0; // a free transfer must gain expected points
+const MIN_NET_GAIN_FOR_HITS = 1; // a paid transfer must beat the 4pt hit by a clear margin
+const MIN_XP_GAIN = 0.5;
 
-  // ── Load all players once (2MB bootstrap) ─────────────────────────
-  useEffect(() => {
-    api.players()
-      .then((data) => {
-        setPlayers(Array.isArray(data) ? data : data.elements || []);
-        setLoading(false);
-      })
-      .catch((err) => {
-        setError('Failed to load player data.');
-        setLoading(false);
-      });
-  }, []);
+/**
+ * Build transfer suggestions from the visitor's real squad.
+ *
+ * Rules, in order:
+ *  1. Same-position replacements only; unavailable players are never bought.
+ *  2. Must be affordable against the bank (re-checked as the bank is spent).
+ *  3. Free transfers are allocated to the highest-xP moves; extras cost −4 pts.
+ *  4. Only moves with positive net gain (xP − hit) are shown; paid moves
+ *     must clear the hit by a full point to be worth the risk.
+ */
+export function buildRecommendations({ squadPlayers, players, bank, freeTransfers, allowHits }) {
+  const squadIds = new Set(squadPlayers.map((p) => Number(p.id)));
+  let remainingBank = Number(bank) || 0;
+  const ft = Number(freeTransfers) || 0;
+  const usedInIds = new Set();
+  const candidates = [];
 
-  // ── Resolve entry ID: URL param ?entry= or localStorage (set by Entry page) ──
-  useEffect(() => {
-    const stored = typeof window !== 'undefined'
-      ? window.localStorage.getItem('fplbot:lastEntryId')
-      : null;
-    const urlParams = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
-    const fromUrl = urlParams.get('entry');
-    const id = fromUrl ? parseInt(fromUrl, 10) : stored ? parseInt(stored, 10) : null;
-    if (id) setEntryId(id);
-  }, []);
-
-  // ── Fetch the real squad for the entry (public endpoint, no auth) ──
-  useEffect(() => {
-    if (!entryId) return;
-    setEntryLoading(true);
-    api.entry(entryId)
-      .then((data) => {
-        setEntry(data);
-        setEntryLoading(false);
-      })
-      .catch((err) => {
-        setError(err.message);
-        setEntryLoading(false);
-      });
-  }, [entryId]);
-
-  const squadIds = entry?.picks?.map((p) => p.element) || [];
-  const squadPlayers = players.filter((p) => squadIds.includes(p.id));
-
-  const handleOptimize = async () => {
-    if (!entryId) {
-      setError('Look up an entry first (Home → Look Up an Entry).');
-      return;
-    }
-    setOptimizing(true);
-    try {
-      // Build transfer recommendations from the real squad using already-loaded
-      // player data — no second bootstrap fetch.
-      const HIT_COST = 4;
-      // Only surface transfers with positive net value — a paid transfer must
-      // earn back more than the 4pt hit to be worth recommending.
-      const MIN_NET_GAIN = 0;
-      let remainingBank = entry?.bank ?? 0;
-      const freeTransfers = entry?.free_transfers ?? 0;
-      const usedInIds = new Set();
-      const candidates = [];
-
-      // Candidate 1: for each outgoing player, the best affordable same-position
-      // replacement that adds meaningful expected points.
-      for (const out of squadPlayers) {
-        const samePos = players.filter(
-          (p) => p.element_type === out.element_type && p.id !== out.id && !squadIds.includes(p.id)
-        );
-        samePos.sort((a, b) => (b.ep_next || 0) - (a.ep_next || 0));
-
-        let bestIn = null;
-        let bestInCostDelta = 0;
-        for (const candidate of samePos) {
-          const costDelta = (candidate.now_cost - out.now_cost) / 10;
-          if (costDelta > remainingBank) continue; // not affordable, try next
-          bestIn = candidate;
-          bestInCostDelta = costDelta;
-          break;
-        }
-        if (!bestIn) continue;
-
-        const xpGain = (bestIn.ep_next || 0) - (out.ep_next || 0);
-        if (xpGain <= 0.5) continue;
-
-        candidates.push({
-          player_out: out,
-          player_in: bestIn,
-          xp_gain: xpGain,
-          cost_delta: bestInCostDelta,
-        });
-      }
-
-      // Candidate 2: allocate free transfers to the highest-xP moves first, then
-      // charge -4pt hits for the rest. Keep only moves that clear the hit cost.
-      candidates.sort((a, b) => b.xp_gain - a.xp_gain);
-      let transfersUsed = 0;
-      const recommendations = [];
-      for (const c of candidates) {
-        if (usedInIds.has(c.player_in.id)) continue; // each replacement used once
-        // Aggregate re-check: a move that was affordable against the opening
-        // bank may no longer be affordable after earlier recommendations
-        // deducted from remainingBank (e.g. £1.0m bank + two +£0.8m moves).
-        if (c.cost_delta > remainingBank) continue;
-        const willHit = transfersUsed >= freeTransfers;
-        const netGain = c.xp_gain - (willHit ? HIT_COST : 0);
-        if (netGain <= MIN_NET_GAIN) continue;
-        transfersUsed += 1;
-        remainingBank -= c.cost_delta;
-        usedInIds.add(c.player_in.id);
-        recommendations.push({ ...c, hit: willHit, net_gain: netGain });
-      }
-
-      // Rank by net value (xP gained minus any hit cost), not raw xP.
-      recommendations.sort((a, b) => b.net_gain - a.net_gain);
-
-      const hitRecommendations = recommendations.filter((r) => r.hit);
-      const totalHitCost = hitRecommendations.length * HIT_COST;
-      const totalNetGain = recommendations.reduce((sum, r) => sum + r.net_gain, 0);
-
-      setResult({
-        recommendations,
-        squad: squadPlayers,
-        totalHitCost,
-        totalNetGain,
-      });
-    } catch (err) {
-      setError('Transfer optimization failed.');
-    } finally {
-      setOptimizing(false);
-    }
-  };
-
-  if (loading) {
-    return (
-      <div className="flex justify-center py-20">
-        <Loader className="w-8 h-8 animate-spin" />
-      </div>
+  for (const out of squadPlayers) {
+    const type = elementTypeOf(out);
+    const samePos = players.filter(
+      (p) => elementTypeOf(p) === type && p.id !== out.id && !squadIds.has(Number(p.id)) && availability(p).ok,
     );
+    samePos.sort((a, b) => (Number(b.ep_next) || 0) - (Number(a.ep_next) || 0));
+
+    let bestIn = null;
+    let bestInCostDelta = 0;
+    for (const candidate of samePos) {
+      const costDelta = (Number(candidate.now_cost) - Number(out.now_cost)) / 10;
+      if (costDelta > remainingBank) continue; // not affordable, try the next best
+      bestIn = candidate;
+      bestInCostDelta = costDelta;
+      break;
+    }
+    if (!bestIn) continue;
+
+    const xpGain = (Number(bestIn.ep_next) || 0) - (Number(out.ep_next) || 0);
+    if (xpGain <= MIN_XP_GAIN) continue;
+
+    candidates.push({ player_out: out, player_in: bestIn, xp_gain: xpGain, cost_delta: bestInCostDelta });
   }
 
-  // No entry resolved yet — prompt the user to look one up.
+  candidates.sort((a, b) => b.xp_gain - a.xp_gain);
+  let transfersUsed = 0;
+  const recommendations = [];
+  for (const c of candidates) {
+    if (usedInIds.has(c.player_in.id)) continue; // each replacement used once
+    if (c.cost_delta > remainingBank) continue; // aggregate bank re-check
+    const willHit = transfersUsed >= ft;
+    if (willHit && !allowHits) continue;
+    const netGain = c.xp_gain - (willHit ? HIT_COST : 0);
+    if (netGain <= (willHit ? MIN_NET_GAIN_FOR_HITS : MIN_NET_GAIN)) continue;
+    transfersUsed += 1;
+    remainingBank -= c.cost_delta;
+    usedInIds.add(c.player_in.id);
+    recommendations.push({ ...c, hit: willHit, net_gain: netGain });
+  }
+
+  recommendations.sort((a, b) => b.net_gain - a.net_gain);
+  const hitCount = recommendations.filter((r) => r.hit).length;
+  return {
+    recommendations,
+    totalHitCost: hitCount * HIT_COST,
+    totalNetGain: recommendations.reduce((sum, r) => sum + r.net_gain, 0),
+  };
+}
+
+export function TransfersPage() {
+  const navigate = useNavigate();
+  const savedEntryId = useSavedEntryId();
+  const { data: bootstrap } = useBootstrap();
+  const { data: fixtures } = useFixtures();
+
+  // Entry resolution: ?entry=<id> in the URL wins, else the remembered team.
+  const urlEntry = useMemo(() => {
+    const raw = new URLSearchParams(window.location.search).get('entry');
+    const n = raw ? parseInt(raw, 10) : NaN;
+    return Number.isFinite(n) && n > 0 ? n : null;
+  }, []);
+  const [entryId, setEntryId] = useState(urlEntry || savedEntryId);
+  const { entry, loading: entryLoading, error: entryError } = useEntry(entryId);
+  const [allowHits, setAllowHits] = useState(true);
+  const [result, setResult] = useState(null);
+  const [changing, setChanging] = useState(!entryId);
+
+  const players = useMemo(() => (bootstrap?.elements || []).filter((p) => elementTypeOf(p) && !p.removed), [bootstrap]);
+  const playersById = useMemo(() => indexPlayers(bootstrap?.elements), [bootstrap]);
+  const teams = useMemo(() => teamMap(bootstrap?.teams), [bootstrap]);
+  const plannedEvent = useMemo(() => nextEvent(bootstrap?.events || []), [bootstrap]);
+  const fixturesMap = useMemo(
+    () => fixturesForEvent(fixtures || [], plannedEvent?.id),
+    [fixtures, plannedEvent],
+  );
+
+  const squadPlayers = useMemo(
+    () => (entry?.picks || []).map((pk) => playersById.get(Number(pk.element))).filter(Boolean),
+    [entry, playersById],
+  );
+
+  // Remember whichever team the page resolved to.
+  useEffect(() => {
+    if (entryId) setSavedEntryId(entryId);
+  }, [entryId]);
+
+  const load = (id) => {
+    setResult(null);
+    setChanging(false);
+    setEntryId(id);
+    setSavedEntryId(id);
+  };
+
+  const handleOptimize = () => {
+    if (!entry) return;
+    setResult(
+      buildRecommendations({
+        squadPlayers,
+        players,
+        bank: entry.bank,
+        freeTransfers: entry.free_transfers,
+        allowHits,
+      }),
+    );
+  };
+
   if (!entryId) {
     return (
       <div className="space-y-6">
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-3xl font-bold text-slate-900">Transfer Recommender</h1>
-            <p className="text-slate-600 mt-1">
-              Get recommended transfers for your squad with xP analysis
-            </p>
-          </div>
-          <Bot size={24} className="text-accent" />
-        </div>
-        <div className="bg-amber-50 border border-amber-200 rounded-xl p-6">
-          <h3 className="text-sm font-bold text-amber-900 mb-2">Look up an entry first</h3>
-          <p className="text-amber-800 text-sm mb-4">
-            Transfer recommendations are personal to your squad. Go to the home page, look up your
-            FPL entry ID, then return here. Your entry ID will be remembered via localStorage.
+        <PageHeader
+          eyebrow="Transfers"
+          title="Suggestions for your squad"
+          subtitle="Transfer advice is personal — enter your FPL entry ID once and it’s remembered in this browser."
+        />
+        <Section title="Find your team">
+          <EntryForm onSubmit={load} />
+          <p className="mt-3 text-xs text-muted">
+            No idea where the ID is? It’s the number in the URL on the FPL “Points” page.{' '}
+            <Link to="/#lookup" className="underline font-semibold text-accent">See an example</Link>.
           </p>
-          <button
-            onClick={() => {
-              const id = document.getElementById('transfer-entry-id');
-              if (id?.value) {
-                window.localStorage.setItem('fplbot:lastEntryId', id.value);
-                window.location.reload();
-              }
-            }}
-            className="btn-primary px-4 py-2"
-          >
-            Set Entry ID
-          </button>
-          <input
-            id="transfer-entry-id"
-            type="number"
-            placeholder="Entry ID (e.g. 123456)"
-            className="mt-2 px-3 py-2 border border-border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-accent"
-          />
-        </div>
+        </Section>
       </div>
     );
   }
 
-  if (entryLoading) {
+  if (entryLoading) return <Spinner label={`Loading entry #${entryId}…`} />;
+
+  if (entryError || !entry) {
     return (
-      <div className="flex justify-center py-20">
-        <Loader className="w-8 h-8 animate-spin" />
+      <div className="space-y-4">
+        <PageHeader eyebrow="Transfers" title="Transfer suggestions" />
+        <Alert tone="warning" title={`Couldn’t load entry #${entryId}`}>
+          {entryError?.message || 'The entry could not be resolved from the public FPL API.'}
+        </Alert>
+        <Section title="Try another team">
+          <EntryForm initial={String(entryId)} onSubmit={load} />
+        </Section>
       </div>
     );
   }
 
-  if (error) {
-    return (
-      <div className="bg-amber-50 border border-amber-200 rounded-xl p-6">
-        <h3 className="text-sm font-bold text-amber-900 mb-2">Entry not found</h3>
-        <p className="text-amber-800 text-sm">{error}</p>
-      </div>
-    );
-  }
+  const highlight = result ? new Set(result.recommendations.map((r) => Number(r.player_out.id))) : null;
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold text-slate-900">Transfer Recommender</h1>
-          <p className="text-slate-600 mt-1">
-            Real squad for entry #{entryId} — {entry.player_name}
-            {entry.bank != null && entry.free_transfers != null ? (
-              <span className="text-xs text-muted ml-2">
-                (£{entry.bank.toFixed(1)}m bank · {entry.free_transfers} free transfer{entry.free_transfers !== 1 ? 's' : ''})
-              </span>
-            ) : null}
-          </p>
-        </div>
-        <button
-          onClick={handleOptimize}
-          disabled={optimizing || !squadPlayers.length}
-          className="btn-primary"
-        >
-          {optimizing ? (
-            <>
-              <Loader className="w-4 h-4 animate-spin mr-2" />
-              Analyzing…
-            </>
-          ) : (
-            <>
-              <TrendingUp size={18} /> Find Transfers
-            </>
-          )}
+      <PageHeader
+        eyebrow="Transfers"
+        title="Suggestions for your squad"
+        subtitle={
+          <>
+            <span className="font-medium text-ink">{entry.player_name}</span> · Entry #{entry.entry_id ?? entryId} · squad as of the latest picks
+          </>
+        }
+      >
+        <button type="button" className="btn btn-ghost btn-sm" onClick={() => setChanging((c) => !c)} aria-expanded={changing}>
+          <Search size={14} aria-hidden="true" /> Change team
         </button>
+        <button type="button" className="btn btn-primary" onClick={handleOptimize} disabled={!squadPlayers.length}>
+          <TrendingUp size={18} aria-hidden="true" /> Find transfers
+        </button>
+      </PageHeader>
+
+      {changing && <EntryForm initial={String(entryId)} onSubmit={load} onCancel={() => setChanging(false)} autoFocus />}
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <Stat label="In the bank" value={entry.bank != null ? formatPrice(entry.bank * 10) : '—'} hint="Spendable this gameweek" />
+        <Stat
+          label="Free transfers"
+          value={entry.free_transfers != null ? entry.free_transfers : '—'}
+          hint={`Each extra move costs −${HIT_COST} pts`}
+        />
+        <Stat label="Squad value" value={formatPrice(squadValue(squadPlayers) * 10)} hint={`${squadPlayers.length} players`} />
+        <Stat
+          label="Moves suggested"
+          value={result ? result.recommendations.length : '—'}
+          hint={result ? (result.totalHitCost > 0 ? `−${result.totalHitCost} pt hit in total` : 'All free') : 'Press “Find transfers”'}
+          tone={result && result.totalHitCost > 0 ? 'warning' : 'accent'}
+        />
       </div>
 
-      {/* ── Your squad ────────────────────────────────────────────── */}
-      <Card className="p-6">
-        <h3 className="text-lg font-bold text-slate-900 mb-4 flex items-center gap-2">
-          <ArrowRight size={16} className="text-accent" />
-          Your Squad ({squadPlayers.length} players)
-        </h3>
-        {squadPlayers.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50">
-                  <th className="px-4 py-3 text-sm font-semibold text-slate-600">Player</th>
-                  <th className="px-4 py-3 text-sm font-semibold text-slate-600">Position</th>
-                  <th className="px-4 py-3 text-sm font-semibold text-slate-600 text-right">Price</th>
-                  <th className="px-4 py-3 text-sm font-semibold text-slate-600 text-right">Form</th>
-                  <th className="px-4 py-3 text-sm font-semibold text-slate-600 text-right">xP</th>
-                </tr>
-              </thead>
-              <tbody>
-                {squadPlayers.map((p) => (
-                  <tr
-                    key={p.id}
-                    className="border-b border-slate-100 hover:bg-slate-50 transition-colors"
-                  >
-                    <td className="px-4 py-3">
-                      <span className={`${positionColor(p.position)} font-medium`}>
-                        {p.web_name}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className="text-xs font-medium text-slate-600">
-                        {positionShort(p.position)}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-right text-slate-600">
-                      {formatPrice(p.now_cost)}
-                    </td>
-                    <td className="px-4 py-3 text-right text-slate-600">
-                      {formatPoints(p.form)}
-                    </td>
-                    <td className="px-4 py-3 text-right text-slate-600">
-                      {formatPoints(p.ep_next)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <p className="text-slate-500 text-center py-8">No squad data available.</p>
-        )}
-      </Card>
+      <Section title="Your squad" subtitle={`Highlighting = proposed out · fixture difficulty shown for GW${plannedEvent?.id ?? ''}`} flush>
+        <SquadTable players={squadPlayers} teams={teams} fixturesMap={fixturesMap} highlight={highlight} caption={`Squad for entry ${entryId}`} />
+      </Section>
 
-      {error && (
-        <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">{error}</div>
-      )}
+      <Section title="Options">
+        <label className="inline-flex items-start gap-3 cursor-pointer">
+          <input
+            type="checkbox"
+            className="mt-0.5 w-4 h-4 accent-[#37003c] cursor-pointer"
+            checked={allowHits}
+            onChange={(e) => {
+              setAllowHits(e.target.checked);
+              setResult(null);
+            }}
+          />
+          <span>
+            <span className="font-semibold text-ink">Suggest paid transfers</span>
+            <span className="block text-sm text-muted">
+              Allow moves beyond your free transfers. Each one costs −{HIT_COST} points and must still come out ahead.
+            </span>
+          </span>
+        </label>
+      </Section>
 
       {result && (
-        <div className="space-y-6">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xl font-bold text-slate-900">Recommended Transfers</h2>
-            <span className="text-xs font-bold bg-blue-100 text-blue-700 px-2 py-0.5 rounded">
-              {result.recommendations.length} transfers found
-            </span>
-          </div>
-
-          {result.recommendations.length > 0 && (
-            <div
-              className={`rounded-lg border p-3 text-sm ${
-                result.totalHitCost > 0
-                  ? "bg-amber-50 border-amber-200 text-amber-800"
-                  : "bg-blue-50 border-blue-200 text-blue-800"
-              }`}
-            >
-              {result.recommendations.length} transfer(s);{" "}
-              {result.totalHitCost > 0 ? `−${result.totalHitCost}pt hit` : "no hit"};{" "}
-              +{result.totalNetGain.toFixed(1)} net EP next GW
-            </div>
+        <Section
+          title={result.recommendations.length ? `Recommended moves (${result.recommendations.length})` : 'Recommended moves'}
+          subtitle="Ranked by net gain — expected points gained minus any hit cost"
+          flush={result.recommendations.length > 0}
+        >
+          {result.recommendations.length === 0 ? (
+            <EmptyState icon={Lightbulb} title="No transfer clears the bar this week">
+              Holding is a valid move. Every candidate either gained too little expected points, cost more than your bank,
+              or lost points after the hit. Try allowing paid transfers if you’re chasing a bigger upgrade.
+            </EmptyState>
+          ) : (
+            <>
+              <div className="px-5 pb-4">
+                <Alert tone={result.totalHitCost > 0 ? 'warning' : 'success'} title={summaryLine(result)}>
+                  {result.totalHitCost > 0
+                    ? `Taken together these moves cost −${result.totalHitCost} points. Only make them if you expect the ${result.totalNetGain.toFixed(1)} net points over several gameweeks.`
+                    : 'All moves fit inside your free transfers — no points hit.'}
+                </Alert>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="tbl">
+                  <caption className="sr-only">Recommended transfers</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Out</th>
+                      <th scope="col" aria-label="Replace with" />
+                      <th scope="col">In</th>
+                      <th scope="col" className="hidden md:table-cell">Next fixture</th>
+                      <th scope="col" className="num">xP gain</th>
+                      <th scope="col" className="num">Cost</th>
+                      <th scope="col" className="num">Hit</th>
+                      <th scope="col" className="num">Net gain</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {result.recommendations.map((rec, i) => (
+                      <tr key={i}>
+                        <td className="whitespace-nowrap">
+                          <span className="text-muted line-through">{rec.player_out.web_name}</span>{' '}
+                          <span className="text-xs text-muted">{POS[elementTypeOf(rec.player_out)]?.code}</span>
+                        </td>
+                        <td className="text-muted" aria-hidden="true"><ArrowRight size={16} /></td>
+                        <td className="whitespace-nowrap">
+                          <span className="font-semibold text-ink">{rec.player_in.web_name}</span>{' '}
+                          <span className={`badge ${POS_TONE[elementTypeOf(rec.player_in)] || 'badge-neutral'} ml-1`}>
+                            {POS[elementTypeOf(rec.player_in)]?.code}
+                          </span>
+                        </td>
+                        <td className="hidden md:table-cell whitespace-nowrap text-muted">
+                          {(() => {
+                            const fx = fixtureForTeam(rec.player_in.team, fixturesMap.get(Number(rec.player_in.team)), teams);
+                            return fx ? (
+                              <span className="inline-flex items-center gap-2">
+                                {fx.opponent} <span>({fx.venue})</span> <FdrBadge n={fx.difficulty} />
+                              </span>
+                            ) : (
+                              'No fixture'
+                            );
+                          })()}
+                        </td>
+                        <td className="num text-success">{formatPoints(rec.xp_gain, 2)}</td>
+                        <td className={`num ${rec.cost_delta > 0 ? 'text-danger' : 'text-muted'}`}>
+                          {rec.cost_delta === 0 ? '£0.0m' : `${rec.cost_delta > 0 ? '+' : '−'}£${Math.abs(rec.cost_delta).toFixed(1)}m`}
+                        </td>
+                        <td className={`num ${rec.hit ? 'text-warning' : 'text-muted'}`}>{rec.hit ? `−${HIT_COST}` : '0'}</td>
+                        <td className="num">
+                          {formatPoints(rec.net_gain, 1)}
+                          <div className="text-2xs font-semibold uppercase tracking-wider text-muted">
+                            {rec.net_gain >= 4 ? 'Strong' : 'Marginal'}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50">
-                  <th className="px-4 py-3 text-sm font-semibold text-slate-600">Out</th>
-                  <th className="px-4 py-3 text-sm font-semibold text-slate-600">In</th>
-                  <th className="px-4 py-3 text-sm font-semibold text-slate-600 text-right">xP Δ</th>
-                  <th className="px-4 py-3 text-sm font-semibold text-slate-600 text-right">Cost Δ</th>
-                  <th className="px-4 py-3 text-sm font-semibold text-slate-600 text-right">Hit</th>
-                  <th className="px-4 py-3 text-sm font-semibold text-slate-600 text-right">Net Value</th>
-                </tr>
-              </thead>
-              <tbody>
-                {result.recommendations.map((rec, i) => (
-                  <tr
-                    key={i}
-                    className="border-b border-slate-100 hover:bg-slate-50 transition-colors"
-                  >
-                    <td className="px-4 py-3">
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm text-red-500 line-through">
-                          {rec.player_out.web_name}
-                        </span>
-                        <span className="text-xs text-slate-400">
-                          {positionShort(rec.player_out.position)}
-                        </span>
-                      </div>
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-medium text-green-600">
-                          {rec.player_in.web_name}
-                        </span>
-                        <span className="text-xs text-slate-400">
-                          {positionShort(rec.player_in.position)}
-                        </span>
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <span className={`font-medium ${rec.xp_gain > 0 ? 'text-green-600' : 'text-red-600'}`}>
-                        {rec.xp_gain > 0 ? '+' : ''}{rec.xp_gain.toFixed(2)}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <span className={`font-medium ${rec.cost_delta < 0 ? 'text-green-600' : 'text-red-600'}`}>
-                        {rec.cost_delta >= 0 ? '+' : ''}£{Math.abs(rec.cost_delta).toFixed(1)}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <span
-                        className={`font-medium text-xs ${rec.hit ? 'text-orange-600' : 'text-green-600'}`}
-                      >
-                        {rec.hit ? '-4' : '0'}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-right font-bold text-slate-900">
-                      {rec.net_gain.toFixed(1)}
-                      <br />
-                      <span className="text-xs text-slate-500 font-normal">
-                        {rec.net_gain >= 2 ? 'Strong' : 'Good'}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          {result.recommendations.length === 0 && (
-            <div className="bg-slate-50 border border-slate-200 rounded-lg p-8 text-center">
-              <p className="text-slate-500">No strong transfer opportunities found.</p>
-            </div>
-          )}
-        </div>
+        </Section>
       )}
+
+      <details className="card-flat text-sm">
+        <summary className="font-semibold text-ink cursor-pointer">How these suggestions are built</summary>
+        <ul className="mt-3 space-y-1.5 text-muted list-disc pl-5">
+          <li>Same-position replacements only, and injured or doubtful players are never suggested.</li>
+          <li>Free transfers go to the moves with the biggest expected-points gain; further moves cost −{HIT_COST} points each.</li>
+          <li>Every move must fit your bank (re-checked as the bank is spent) and end up with positive net gain — paid moves by at least a full point.</li>
+          <li>
+            Expected points are FPL’s own <em>xP</em> for the next fixture. This is a fast preview — the full solver in the{' '}
+            <code className="font-mono text-xs bg-neutral-soft px-1 rounded">fplbot</code> CLI plans several gameweeks ahead.
+          </li>
+        </ul>
+      </details>
     </div>
+  );
+}
+
+function summaryLine(result) {
+  const n = result.recommendations.length;
+  const hits = result.recommendations.filter((r) => r.hit).length;
+  const move = `${n} transfer${n === 1 ? '' : 's'}`;
+  const hit = hits > 0 ? `−${hits * HIT_COST} pt hit` : 'no hit';
+  return `${move} · ${hit} · +${result.totalNetGain.toFixed(1)} net EP next GW`;
+}
+
+function EntryForm({ initial = '', onSubmit, onCancel, autoFocus = false }) {
+  const [value, setValue] = useState(initial);
+  const [invalid, setInvalid] = useState(false);
+  const id = React.useId();
+  return (
+    <form
+      className="flex flex-col sm:flex-row sm:items-end gap-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const n = parseInt(value, 10);
+        if (!Number.isFinite(n) || n <= 0) {
+          setInvalid(true);
+          return;
+        }
+        onSubmit(n);
+      }}
+    >
+      <div className="flex-1">
+        <label htmlFor={id} className="field-label">
+          FPL entry ID
+        </label>
+        <input
+          id={id}
+          type="text"
+          inputMode="numeric"
+          autoFocus={autoFocus}
+          value={value}
+          onChange={(e) => {
+            setValue(e.target.value);
+            setInvalid(false);
+          }}
+          placeholder="e.g. 123456"
+          aria-invalid={invalid}
+          className="input-field max-w-xs"
+        />
+        {invalid && <p className="text-xs text-danger mt-1">Enter digits only.</p>}
+      </div>
+      <div className="flex gap-2">
+        <button type="submit" className="btn btn-primary btn-sm">
+          Load team
+        </button>
+        {onCancel && (
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onCancel}>
+            Cancel
+          </button>
+        )}
+      </div>
+    </form>
   );
 }
