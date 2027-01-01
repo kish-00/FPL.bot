@@ -1,66 +1,268 @@
-/* -- Design Tokels: warm paper, aubergine accent, electric green -- */
+/*
+ * FPL.bot design system
+ *   Palette : warm paper background, aubergine accent, electric green glow
+ *   Type    : Space Grotesk (display) / Inter (body)
+ *   Rules   : hairline borders, soft single-layer shadows, tabular numerals in
+ *             every table, visible focus rings, no raw palette names in pages
+ */
 
-/* Color variables for the app */
-:root {
-  --ds-background: #f7f6f2;
-  --ds-ink: #151515;
-  --ds-border: #e2e8f0;
-  --ds-muted: #64748b;
-  --ds-accent: #37003c;
-  --ds-accent-glow: #00e07a;
-}
-
-/* Base theme */
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
+  :root {
+    color-scheme: light;
+  }
+
   html {
     scroll-behavior: smooth;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    text-size-adjust: 100%;
   }
+
   body {
-    font-family: 'Inter', system-ui, sans-serif;
-    background: var(--ds-background);
-    color: var(--ds-ink);
-    line-height: 1.6;
+    @apply font-body bg-background text-ink;
+    line-height: 1.55;
+  }
+
+  h1,
+  h2,
+  h3 {
+    @apply font-display tracking-tight;
+  }
+
+  /* Visible focus for keyboard users only */
+  :focus-visible {
+    outline: 2px solid #37003c;
+    outline-offset: 2px;
+  }
+
+  table {
+    font-variant-numeric: tabular-nums;
+  }
+
+  ::selection {
+    background: rgba(0, 224, 122, 0.28);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
   }
 }
 
-/* Tabular numerals for all tables */
-table {
-  font-variant-numeric: tabular-nums;
+@layer components {
+  /* ── Surfaces ─────────────────────────────────────────────────────── */
+  .card {
+    @apply bg-surface rounded-xl border border-border shadow-card p-5 sm:p-6;
+  }
+
+  .card-flat {
+    @apply bg-surface rounded-xl border border-border p-4 sm:p-5;
+  }
+
+  /* ── Typography helpers ───────────────────────────────────────────── */
+  .eyebrow {
+    @apply text-xs font-semibold uppercase tracking-wider text-muted;
+  }
+
+  .page-title {
+    @apply text-3xl sm:text-4xl font-bold text-ink leading-tight;
+  }
+
+  .section-title {
+    @apply text-lg font-bold text-ink;
+  }
+
+  /* ── Buttons ──────────────────────────────────────────────────────── */
+  .btn,
+  .btn-primary,
+  .btn-secondary,
+  .btn-ghost,
+  .btn-danger {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold leading-5 whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-50 disabled:pointer-events-none;
+  }
+
+  .btn-primary {
+    @apply bg-accent text-white hover:bg-accent-ink;
+  }
+
+  .btn-secondary {
+    @apply bg-surface text-ink border border-border hover:bg-neutral-soft;
+  }
+
+  .btn-ghost {
+    @apply text-accent hover:bg-accent-soft;
+  }
+
+  .btn-danger {
+    @apply bg-danger text-white hover:opacity-90;
+  }
+
+  .btn-sm {
+    @apply px-3 py-1.5 text-sm rounded-md;
+  }
+
+  .btn-lg {
+    @apply px-5 py-3 text-base;
+  }
+
+  /* ── Forms ────────────────────────────────────────────────────────── */
+  .input-field {
+    @apply block w-full rounded-lg border border-border bg-surface px-3.5 py-2.5 text-ink placeholder:text-muted/80 focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent disabled:opacity-50;
+  }
+
+  .field-label {
+    @apply block text-sm font-semibold text-ink mb-1.5;
+  }
+
+  /* ── Badges ───────────────────────────────────────────────────────── */
+  .badge {
+    @apply inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-semibold leading-4 whitespace-nowrap;
+  }
+
+  .badge-neutral {
+    @apply bg-neutral-soft text-neutral;
+  }
+
+  .badge-success {
+    @apply bg-success-soft text-success;
+  }
+
+  .badge-danger {
+    @apply bg-danger-soft text-danger;
+  }
+
+  .badge-warning {
+    @apply bg-warning-soft text-warning;
+  }
+
+  .badge-info {
+    @apply bg-info-soft text-info;
+  }
+
+  .badge-accent {
+    @apply bg-accent-soft text-accent;
+  }
+
+  /* ── Alerts ────────────────────────────────────────────────────────── */
+  .alert {
+    @apply flex items-start gap-3 rounded-xl border p-4 text-sm;
+  }
+
+  .alert-warning {
+    @apply bg-warning-soft border-amber-200 text-amber-900;
+  }
+
+  .alert-danger {
+    @apply bg-danger-soft border-red-200 text-red-900;
+  }
+
+  .alert-info {
+    @apply bg-info-soft border-blue-200 text-blue-900;
+  }
+
+  .alert-success {
+    @apply bg-success-soft border-green-200 text-green-900;
+  }
+
+  /* ── Tables ───────────────────────────────────────────────────────── */
+  .tbl {
+    @apply w-full text-left text-sm;
+  }
+
+  .tbl thead th {
+    @apply px-3 py-2.5 text-2xs font-semibold uppercase tracking-wider text-muted bg-background/70 border-y border-border whitespace-nowrap;
+  }
+
+  .tbl tbody td {
+    @apply px-3 py-2.5 border-b border-border/70 align-middle;
+  }
+
+  .tbl tbody tr:last-child td {
+    @apply border-b-0;
+  }
+
+  .tbl tbody tr:hover {
+    @apply bg-background/50;
+  }
+
+  .tbl .num {
+    @apply text-right font-semibold text-ink tabular-nums;
+  }
+
+  .tbl .group-row td {
+    @apply bg-accent-soft/60 text-accent text-xs font-bold uppercase tracking-wider py-1.5;
+  }
+
+  /* ── Segmented control (filters) ──────────────────────────────────── */
+  .segmented {
+    @apply inline-flex flex-wrap gap-1 p-1 bg-surface border border-border rounded-lg;
+  }
+
+  .segmented > button {
+    @apply px-3 py-1.5 rounded-md text-sm font-semibold text-muted transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent;
+  }
+
+  .segmented > button:hover {
+    @apply bg-neutral-soft text-ink;
+  }
+
+  .segmented > button[aria-pressed='true'] {
+    @apply bg-accent text-white;
+  }
+
+  /* ── Navigation ───────────────────────────────────────────────────── */
+  .nav-link {
+    @apply flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold text-muted transition-colors hover:text-accent hover:bg-accent-soft;
+  }
+
+  .nav-link-active {
+    @apply text-accent bg-accent-soft;
+  }
+
+  /* ── States ───────────────────────────────────────────────────────── */
+  .skeleton {
+    @apply animate-pulse rounded-md bg-neutral-soft;
+  }
+
+  .stat-value {
+    @apply text-2xl font-bold text-ink leading-none tabular-nums;
+  }
+
+  .stat-label {
+    @apply text-xs font-semibold uppercase tracking-wider text-muted;
+  }
+
+  /* Tabular, mono-ish digits for countdowns */
+  .countdown {
+    @apply font-mono font-bold tabular-nums tracking-tight;
+  }
 }
 
-/* Hairline borders, no heavy shadows */
-.card {
-  @apply bg-white rounded-xl border border-border p-6 shadow-sm;
-}
-
-/* Buttons */
-.btn-primary {
-  @apply inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg font-medium text-white bg-accent hover:bg-[#2a002f] transition-colors focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 disabled:opacity-50 disabled:pointer-events-none;
-  text-decoration: none;
+/* ── Fixture difficulty rating (1 easiest – 5 hardest) ─────────────────
+   Plain CSS on purpose: the class name is composed at runtime (fdr-${n}),
+   so Tailwind's scanner can't see it and would purge an @apply version. */
+.fdr {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 0.5rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 700;
+  color: #ffffff;
 }
-
-.btn-secondary {
-  @apply inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg font-medium text-ink bg-white border border-border text-ink transition-colors focus:outline-none focus:ring-2 focus:ring-border focus:ring-offset-2 disabled:opacity-50 disabled:pointer-events-none;
-  text-decoration: none;
-  display: inline-flex;
-}
-.btn-secondary:hover {
-  @apply bg-[#f1f5f9];
-}
-
-/* Skeleton */
-.skeleton {
-  @apply animate-pulse rounded-md bg-[#f1f5f9];
-}
-
-/* Input */
-.input-field {
-  @apply block w-full rounded-lg border border-border bg-white px-3 py-2 text-ink placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent disabled:opacity-50;
-}
+.fdr-1 { background-color: #00b35c; }
+.fdr-2 { background-color: #38d06a; }
+.fdr-3 { background-color: #8a94a6; }
+.fdr-4 { background-color: #f0733a; }
+.fdr-5 { background-color: #d92d20; }

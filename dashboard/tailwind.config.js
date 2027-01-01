@@ -7,31 +7,42 @@ export default {
   theme: {
     extend: {
       colors: {
-        // FPL design system palette
-        fpl: {
-          aubergine: '#37003c',
-          green: '#00e07a',
-          ink: '#151515',
-          paper: '#f7f6f2',
-          slate: '#1e293b',
-          slateLight: '#f1f5f9',
+        // Semantic roles — prefer these over raw palette names. Hex values keep
+        // Tailwind opacity modifiers (bg-accent/10) working everywhere.
+        background: '#f7f6f2',
+        surface: '#ffffff',
+        ink: '#151515',
+        border: '#e2e8f0',
+        muted: '#64748b',
+        accent: {
+          DEFAULT: '#37003c',
+          ink: '#2a002f',
+          soft: '#f4ecf5',
         },
-        // Semantic roles (Geist-style)
-        background: 'var(--ds-background, #f7f6f2)',
-        ink: 'var(--ds-ink, #151515)',
-        border: 'var(--ds-border, #e2e8f0)',
-        muted: 'var(--ds-muted, #64748b)',
-        accent: 'var(--ds-accent, #37003c)',
+        glow: '#00e07a',
+        success: { DEFAULT: '#15803d', soft: '#dcfce7' },
+        danger: { DEFAULT: '#b42318', soft: '#fee4e2' },
+        warning: { DEFAULT: '#b54708', soft: '#fffaeb' },
+        info: { DEFAULT: '#175cd3', soft: '#eff8ff' },
+        neutral: { DEFAULT: '#475569', soft: '#f1f5f9' },
       },
       fontFamily: {
-        display: ['Space Grotesk', 'Inter', 'system-ui', 'sans-serif'],
-        body: ['Inter', 'system-ui', 'sans-serif'],
-        mono: ['SF Mono', 'Consolas', 'Menlo', 'monospace'],
+        display: ['"Space Grotesk"', 'Inter', 'system-ui', 'sans-serif'],
+        body: ['Inter', 'system-ui', '-apple-system', '"Segoe UI"', 'Roboto', 'sans-serif'],
+        mono: ['"SF Mono"', 'ui-monospace', 'Consolas', 'Menlo', 'monospace'],
+      },
+      fontSize: {
+        '2xs': ['0.6875rem', { lineHeight: '1rem' }],
       },
       borderRadius: {
-        lg: '0.5rem',
-        md: '0.375rem',
-        sm: '0.25rem',
+        xl: '0.875rem',
+        lg: '0.625rem',
+        md: '0.5rem',
+        sm: '0.375rem',
+      },
+      boxShadow: {
+        card: '0 1px 2px rgba(21, 21, 21, 0.04), 0 1px 3px rgba(21, 21, 21, 0.06)',
+        'card-hover': '0 4px 12px rgba(21, 21, 21, 0.08)',
       },
     },
   },
