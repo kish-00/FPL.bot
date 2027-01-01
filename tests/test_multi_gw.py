@@ -356,3 +356,68 @@ def test_multi_gw_free_transfer_cap_never_exceeds_two() -> None:
         f"Expected exactly 8 hit points (2 hits x 4) but got "
         f"{result.total_transfer_cost_points}. Hit cost may be miscomputed."
     )
+
+
+def test_starting_ft_must_be_zero_one_or_two() -> None:
+    """``starting_ft`` is validated: 3+ free transfers is not a legal FPL state."""
+    import pytest
+
+    with pytest.raises(ValueError, match="starting_ft must be 0, 1, or 2"):
+        solve_multi_gameweek(
+            horizon=1,
+            budget=100.0,
+            players=_make_players(),
+            starting_ft=3,  # type: ignore[arg-type]
+        )
+
+
+def test_banked_two_free_transfers_roll_as_two_never_three() -> None:
+    """With two banked free transfers the solver never sees three in a GW.
+
+    Regression test for the carryover: ``ft_available`` is 2 at GW1
+    (``starting_ft=2``) and ``min(2, remaining + 1)`` afterwards, and the
+    hits charged in each GW must be exactly ``max(0, transfers - available)``.
+    """
+    players = _make_players(n_per_pos=10)
+    current_squad = _make_valid_squad(players)
+
+    # Make every current player terrible and every replacement excellent, so
+    # the solver uses every free transfer it is allowed and takes hits when
+    # it keeps going — exactly the situation where a phantom third free
+    # transfer would show up as an under-charged hit count.
+    squad_ids = {p.id for p in current_squad}
+    for p in current_squad:
+        p.ep_next = 0.1
+    for p in players:
+        if p.id not in squad_ids:
+            p.ep_next = 9.0
+
+    result = solve_multi_gameweek(
+        horizon=3,
+        budget=150.0,
+        current_squad=current_squad,
+        players=players,
+        available_chips=[],
+        starting_ft=2,
+        solver_time_limit=60,
+        max_pool=50,
+    )
+
+    # Reconstruct the free-transfer chain from the plan alone: GW1 starts with
+    # the two banked transfers, then min(2, unused + 1) each gameweek. Every hit
+    # charged must equal transfers made beyond that availability — a phantom
+    # third free transfer would show up as fewer hits than this arithmetic.
+    available = 2
+    for i, plan in enumerate(result.horizon):
+        made = len(plan.transfers_in)
+        assert available <= 2
+        assert plan.hit_count == max(0, made - available), (
+            f"GW{i + 1}: charged {plan.hit_count} hits for {made} transfers "
+            f"with {available} free — free-transfer accounting is off"
+        )
+        available = min(2, max(0, available - made) + 1)
+
+    # The solver used the banked transfers: GW1 reports its moves against the
+    # user's actual squad (not an empty one) and pays hits only beyond them.
+    assert len(result.horizon[0].transfers_in) == len(result.horizon[0].transfers_out)
+    assert result.horizon[0].hit_count == max(0, len(result.horizon[0].transfers_in) - 2)

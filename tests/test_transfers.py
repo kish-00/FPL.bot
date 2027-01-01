@@ -102,3 +102,31 @@ def test_get_transfer_summary() -> None:
     summary = get_transfer_summary(result)
     assert "Total expected points" in summary
     assert "Transfer cost" in summary
+
+
+def test_recommend_transfers_passes_free_transfers_to_the_solver(monkeypatch) -> None:
+    """``free_transfers`` is not dead plumbing: it reaches the solver as ``starting_ft``.
+
+    Before this, no caller could pass the user's real free-transfer count into
+    the multi-GW model, so banked transfers were always assumed to be 1.
+    """
+    from fplbot import transfers as transfers_mod
+    from fplbot.optimize.multi_gw import MultiGWResult
+
+    players = _make_players()
+    captured: dict = {}
+
+    def fake_solve(**kwargs):
+        captured.update(kwargs)
+        return MultiGWResult(horizon=[], total_expected_points=0.0)
+
+    monkeypatch.setattr(transfers_mod, "solve_multi_gameweek", fake_solve)
+    transfers_mod.recommend_transfers(
+        players[:15], horizon=1, budget=100.0, players=players, available_chips=[], free_transfers=2
+    )
+    assert captured["starting_ft"] == 2
+
+    transfers_mod.recommend_transfers(
+        players[:15], horizon=1, budget=100.0, players=players, available_chips=[]
+    )
+    assert captured["starting_ft"] == 1, "default is one free transfer"

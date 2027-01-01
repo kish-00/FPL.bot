@@ -448,7 +448,10 @@ def solve_multi_gameweek(
     # ── Extract base solution (without chips) ───────────────────────────
 
     base_plans: list[dict[str, Any]] = []
-    prev_squad_ids: set[int] = set()
+    # Start from the user's actual squad when one is given, so the first
+    # gameweek's transfers (the ones that matter most) are reported instead of
+    # silently coming out empty while their hits are still charged.
+    prev_squad_ids: set[int] = set(current_ids)
     itb = budget
 
     for _i, gw in enumerate(gw_ids):

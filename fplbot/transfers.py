@@ -51,6 +51,7 @@ def recommend_transfers(
     players: list[Player] | None = None,
     max_transfers: int = 2,
     use_ml: bool = False,
+    free_transfers: int = 1,
 ) -> TransferPlanResult:
     """Recommend transfers for the upcoming horizon.
 
@@ -73,6 +74,10 @@ def recommend_transfers(
         Maximum number of transfers to recommend per GW.
     use_ml : bool
         Use ML predictions instead of FPL ep_next.
+    free_transfers : int
+        Free transfers available in the first gameweek of the horizon (0, 1
+        or 2). Passed to the solver as ``starting_ft`` so banked transfers
+        are modelled instead of assumed to be 1.
 
     Returns
     -------
@@ -92,6 +97,7 @@ def recommend_transfers(
         available_chips=available_chips,
         players=players,
         use_ml=use_ml,
+        starting_ft=free_transfers,
     )
 
     # Extract transfer recommendations from the plan
@@ -131,9 +137,9 @@ def recommend_transfers(
             cost_delta = p_in.price - p_out.price
             xp_gain = (p_in.ep_next or 0) - (p_out.ep_next or 0)
 
-            # First transfer in a GW uses the free transfer; extras cost 4 pts.
+            # Transfers within the free allowance cost nothing; extras cost 4 pts.
             n_done = picks_per_gw.get(plan.gameweek, 0)
-            transfer_cost = 0 if n_done == 0 else 4
+            transfer_cost = 0 if n_done < free_transfers else 4
             net_gain = xp_gain - transfer_cost
 
             # Skip transfers that lose points after the hit.
