@@ -91,9 +91,7 @@ def _fetch_real_squad(
     Returns ``(squad, picks_gw, bank, free_transfers)`` so callers can use the
     derived bank / free transfers instead of fabricating them.
     """
-    squad, picks_gw, bank, free_transfers = fetch_real_squad_state(
-        all_players, entry_id, gameweek
-    )
+    squad, picks_gw, bank, free_transfers = fetch_real_squad_state(all_players, entry_id, gameweek)
     return squad, picks_gw, bank, free_transfers
 
 
@@ -144,9 +142,7 @@ def transfers(
     # entry_id is required above; use the real entry squad. _squad_for_entry
     # exits with a clear message if authentication fails (no phantom squad).
     players = fetch_players()
-    current_squad, picks_gw, bank, free_transfers = _squad_for_entry(
-        entry_id, players, gameweek
-    )
+    current_squad, picks_gw, bank, free_transfers = _squad_for_entry(entry_id, players, gameweek)
     console.print(f"  Squad from GW {picks_gw} picks")
     result = recommend_transfers(
         current_squad=current_squad,
@@ -220,9 +216,7 @@ def captain(
     # personal to the entry instead of game-wide. _squad_for_entry exits with
     # a clear message if authentication fails (no phantom squad).
     players = fetch_players()
-    current_squad, picks_gw, _bank, _free_transfers = _squad_for_entry(
-        entry_id, players, gameweek
-    )
+    current_squad, picks_gw, _bank, _free_transfers = _squad_for_entry(entry_id, players, gameweek)
     console.print(f"  Squad from GW {picks_gw} picks")
 
     result = recommend_captain(gameweek=gameweek, current_squad=current_squad)
@@ -275,9 +269,7 @@ def full(
     from fplbot.data.fetcher import fetch_players
 
     players = fetch_players()
-    current_squad, picks_gw, bank, free_transfers = _squad_for_entry(
-        entry_id, players, gameweek
-    )
+    current_squad, picks_gw, bank, free_transfers = _squad_for_entry(entry_id, players, gameweek)
     console.print(f"  Squad from GW {picks_gw} picks")
     transfer_result = recommend_transfers(
         current_squad=current_squad,
@@ -320,6 +312,13 @@ def plan(
     entry_id: int | None = typer.Option(None, help="FPL entry id"),
     gameweek: int | None = typer.Option(None, help="Target gameweek"),
     confirm: bool = typer.Option(False, "--confirm", help="Enable write/publish"),
+    allow_placeholder: bool = typer.Option(
+        False,
+        "--allow-placeholder",
+        help=(
+            "Keep going even when the real squad could not be read (the plan is NOT for your team)"
+        ),
+    ),
 ) -> None:
     """Run the agent loop and publish the plan to the public Worker."""
     from fplbot.agent.guardrails import Guardrails
@@ -337,6 +336,24 @@ def plan(
     console.print(f"Chip: {chip_name} (GW {chip_gw})")
     console.print(f"Captain: {draft.captain.player.web_name if draft.captain else 'none'}")
     console.print(f"Transfers: {len(draft.transfers)}")
+
+    # A placeholder squad means the plan is NOT for the user's team. Say so
+    # loudly and stop unless the user explicitly accepts it — a quiet warning
+    # buried in log output is how confident-looking fake advice gets shipped.
+    if draft.placeholder_squad and draft.kind != "skip" and not allow_placeholder:
+        console.print(
+            Panel.fit(
+                "[bold yellow]PLACEHOLDER SQUAD — this plan is NOT for your team.[/bold yellow]\n"
+                "The real squad could not be read, so the agent used a stand-in squad.\n"
+                f"Reason: {draft.squad_note or 'unknown'}\n\n"
+                "Fix: check the entry ID (--entry-id) and that the team has picks "
+                "this season, then re-run.\n"
+                "To continue anyway: --allow-placeholder (publishing is still refused).",
+                title="Not a personal plan",
+                border_style="yellow",
+            )
+        )
+        raise typer.Exit(code=1)
 
     # Explicit skip kind (set by the orchestrator's idempotent short-circuit).
     # A skip must never overwrite the plan previously published to the Worker.
@@ -360,7 +377,7 @@ def plan(
         if draft.placeholder_squad:
             console.print(
                 "[red]Refusing to publish: plan was computed from a "
-                "placeholder squad (no authenticated session available). "
+                f"placeholder squad ({draft.squad_note or 'real squad unavailable'}). "
                 "Run with --entry-id to use your real squad, or use "
                 "dry-run mode without --confirm.[/red]"
             )

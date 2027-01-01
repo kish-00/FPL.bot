@@ -25,6 +25,12 @@ from fplbot.agent.orchestrator import (
 from fplbot.agent.transfer_plan import TransferDecision
 
 
+def _future_iso(days: int = 7) -> str:
+    """A deadline safely in the future relative to now (no hardcoded dates)."""
+    moment = datetime.now(timezone.utc) + timedelta(days=days)
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def test_current_and_next_gameweek() -> None:
     events = [
         {"id": 16, "is_current": True, "deadline_time": "2026-12-19T11:00:00Z"},
@@ -658,3 +664,63 @@ def test_solver_failure_uses_empty_placeholder_not_phantom_squad(
     assert called["state"]["placeholder"] is True
     assert called["state"]["squad"] == []
     assert called["state"]["session_available"] is False
+
+
+def test_orient_placeholder_records_why_the_real_squad_was_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A placeholder squad carries the reason it was used (surfaced by the CLI).
+
+    No network, no browser: players/placeholder are faked, no storage_state
+    exists (so the authenticated path is skipped) and the public picks
+    resolver fails loudly — the state must say so.
+    """
+    from fplbot.agent import orchestrator as orch_mod
+    from fplbot.agent import session_manager as sm
+    from fplbot.agent.guardrails import Guardrails
+    from fplbot.core.models import Player
+    from fplbot.optimize import single_period as sp
+
+    monkeypatch.setattr(orch_mod, "fetch_players", lambda client=None, **kw: [])
+    monkeypatch.setattr(sm.SessionManager, "load_storage_state", lambda self: None)
+    monkeypatch.setattr(sm.SessionManager, "close", lambda self: None)
+
+    def failing_public_picks(players: list[Player], entry_id: int, gameweek: int):
+        raise RuntimeError("Cannot resolve bank for entry 42")
+
+    monkeypatch.setattr(orch_mod, "fetch_real_squad_state", failing_public_picks)
+
+    class _Empty:
+        squad: list[Player] = []
+
+    monkeypatch.setattr(sp, "solve_single_period", lambda **kw: _Empty())
+
+    orch = orch_mod.Orchestrator(entry_id=42, guardrails=Guardrails(dry_run=True))
+    bootstrap = {"events": [{"id": 18, "deadline_time": _future_iso()}], "teams": []}
+    state = orch.orient(bootstrap, 18)
+
+    assert state["placeholder"] is True
+    assert "public picks unavailable" in state["squad_note"]
+    assert "Cannot resolve bank" in state["squad_note"]
+
+
+def test_orient_without_entry_id_explains_the_placeholder(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No --entry-id means there is nothing to look up; the note must say so."""
+    from fplbot.agent import orchestrator as orch_mod
+    from fplbot.agent.guardrails import Guardrails
+    from fplbot.core.models import Player
+    from fplbot.optimize import single_period as sp
+
+    monkeypatch.setattr(orch_mod, "fetch_players", lambda client=None, **kw: [])
+
+    class _Empty:
+        squad: list[Player] = []
+
+    monkeypatch.setattr(sp, "solve_single_period", lambda **kw: _Empty())
+
+    orch = orch_mod.Orchestrator(entry_id=None, guardrails=Guardrails(dry_run=True))
+    bootstrap = {"events": [{"id": 18, "deadline_time": _future_iso()}], "teams": []}
+    state = orch.orient(bootstrap, 18)
+
+    assert state["placeholder"] is True
+    assert state["squad_note"] == "no entry id supplied — placeholder squad"

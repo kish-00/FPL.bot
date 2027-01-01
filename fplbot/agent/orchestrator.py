@@ -200,6 +200,13 @@ class Orchestrator:
         # the public /entry/{id}/event/{gw}/picks/ endpoint — no auth needed.
         # Only when neither is available do we use a placeholder squad, which
         # the CLI refuses to publish (issue #11).
+        #
+        # ``squad_note`` records why the real squad could not be read and is
+        # surfaced in plan artifacts and the CLI, so a placeholder plan is
+        # never mistaken for a personal one.
+        squad_note = ""
+        if self.entry_id is None:
+            squad_note = "no entry id supplied — placeholder squad"
         if self.entry_id is not None:
             # ── 1. Authenticated /my-team/ session (real squad + chips) ──
             # Only attempt /my-team/ when a captured storage_state exists; an
@@ -258,12 +265,14 @@ class Orchestrator:
                             "chips_remaining": chips_remaining,
                             "chips_used": chips_used,
                             "placeholder": False,
+                            "squad_note": "",
                         }
                         return state
                     logger.warning(
                         "/my-team/ returned %s — falling back to public picks", my_team.status
                     )
                 except Exception as exc:
+                    squad_note = f"authenticated session unavailable ({type(exc).__name__}: {exc})"
                     logger.warning(
                         "Session failed (entry_id=%s): %s — falling back to public picks",
                         self.entry_id,
@@ -278,6 +287,7 @@ class Orchestrator:
                     players, self.entry_id, current_gw
                 )
             except Exception as exc:
+                squad_note = f"public picks unavailable ({type(exc).__name__}: {exc})"
                 logger.warning(
                     "Public picks failed (entry_id=%s): %s — falling back to placeholder squad",
                     self.entry_id,
@@ -298,6 +308,7 @@ class Orchestrator:
                     "chips_used": [],
                     "picks_gw": picks_gw,
                     "placeholder": False,
+                    "squad_note": squad_note,
                 }
                 return state
 
@@ -312,6 +323,7 @@ class Orchestrator:
             "chips_remaining": ["Wildcard", "Free Hit", "Bench Boost", "Triple Captain"],
             "chips_used": [],
             "placeholder": True,
+            "squad_note": squad_note,
         }
         return state
 
@@ -410,6 +422,7 @@ class Orchestrator:
         draft.placeholder_squad = state.get("placeholder", False)
         draft.squad_source = state.get("squad_source", "unknown")
         draft.chips_remaining = state.get("chips_remaining", [])
+        draft.squad_note = state.get("squad_note", "") or ""
 
         # --- plan.json (machine-readable) ---
         plan_json = {
@@ -419,6 +432,7 @@ class Orchestrator:
             "session_available": state["session_available"],
             "placeholder_squad": state.get("placeholder", False),
             "squad_source": state.get("squad_source", "unknown"),
+            "squad_note": draft.squad_note,
             "squad_state": {
                 "bank": state["bank"],
                 "free_transfers": state["free_transfers"],

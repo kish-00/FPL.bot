@@ -230,6 +230,7 @@ class PlanDraft:
     kind: str = "plan"
     placeholder_squad: bool = False
     squad_source: str = "unknown"
+    squad_note: str = ""
     chips_remaining: list[str] = field(default_factory=list)
 
 

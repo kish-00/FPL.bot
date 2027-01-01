@@ -84,11 +84,18 @@ Run the agent loop and publish the plan to the public Worker.
 | `--entry-id` | none | FPL entry id (squad read from public `/api/entry/{id}`) |
 | `--gameweek` | none | Target gameweek |
 | `--confirm` | off | Enable write/publish to the Worker |
+| `--allow-placeholder` | off | Keep going when the real squad could not be read |
 
 ```bash
 fplbot agent plan --gameweek 17        # dry-run: compute only
 fplbot agent plan --gameweek 17 --confirm  # publish to /api/plan
 ```
+
+If the real squad cannot be read (bad entry ID, no picks yet, bank
+unavailable), the plan is computed from a **placeholder squad**. The command
+prints a "Not a personal plan" panel with the exact reason and exits `1`.
+Pass `--allow-placeholder` to continue anyway; publishing a placeholder plan
+is always refused.
 
 ### `fplbot agent run`
 
