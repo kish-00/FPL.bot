@@ -136,7 +136,9 @@ def recommend_transfers(
         summaries[p.id] = _safe_element_summary(client, p.id)
 
     sells = sell_candidates(current_squad, summaries, matrix, gameweek=gameweek)
-    buys = buy_candidates(market, current_squad, summaries, matrix, resolved_bank, gameweek=gameweek)
+    buys = buy_candidates(
+        market, current_squad, summaries, matrix, resolved_bank, gameweek=gameweek
+    )
 
     decision = plan_transfers(
         squad=current_squad,

@@ -174,6 +174,9 @@ def fetch_real_squad_state(
         free_transfers = max(0, free_transfers - pending_applied)
 
     if len(actual_squad) != 15:
-        msg = f"Resolved squad has {len(actual_squad)} players, expected 15 (from {len(picked_ids)} picks)"
+        msg = (
+            f"Resolved squad has {len(actual_squad)} players, "
+            f"expected 15 (from {len(picked_ids)} picks)"
+        )
         raise RuntimeError(msg)
     return actual_squad, picks_gw, bank, free_transfers

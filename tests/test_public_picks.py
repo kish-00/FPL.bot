@@ -13,8 +13,8 @@ from unittest.mock import patch
 
 import pytest
 
-from fplbot.data.public_picks import fetch_real_squad_state
 from fplbot.core.models import Player
+from fplbot.data.public_picks import fetch_real_squad_state
 
 
 def _make_player(pid: int, name: str, position: str = "MID", price: float = 5.0) -> Player:
@@ -90,7 +90,10 @@ def test_pending_transfer_consumes_free_transfer():
 
 def test_pending_transfer_floor_is_zero():
     """free_transfers never goes negative when pending moves exceed the floor."""
-    squad = _full_squad() + [_make_player(100, "Player100", "MID", 5.0), _make_player(101, "Player101", "MID", 5.0)]
+    squad = _full_squad() + [
+        _make_player(100, "Player100", "MID", 5.0),
+        _make_player(101, "Player101", "MID", 5.0),
+    ]
     with patch(
         "fplbot.data.public_picks.requests.get",
         _fake_get(
@@ -111,18 +114,20 @@ def test_pending_transfer_floor_is_zero():
 def test_missing_bank_history_raises_loudly():
     """No entry history / bank must raise rather than fabricate £100m."""
     squad = _full_squad()
-    with patch(
-        "fplbot.data.public_picks.requests.get",
-        _fake_get(
-            picks_18={"picks": [{"element": i} for i in range(1, 16)]},
-            picks_17=None,
-            transfers=[],
-            history={"current": []},  # no bank
-            entry={"current_event": 17},
+    with (
+        patch(
+            "fplbot.data.public_picks.requests.get",
+            _fake_get(
+                picks_18={"picks": [{"element": i} for i in range(1, 16)]},
+                picks_17=None,
+                transfers=[],
+                history={"current": []},  # no bank
+                entry={"current_event": 17},
+            ),
         ),
+        pytest.raises(RuntimeError, match="Cannot resolve bank"),
     ):
-        with pytest.raises(RuntimeError, match="Cannot resolve bank"):
-            fetch_real_squad_state(squad, 42, 18)
+        fetch_real_squad_state(squad, 42, 18)
 
 
 def test_unavailable_entry_history_raises_loudly():
@@ -134,24 +139,28 @@ def test_unavailable_entry_history_raises_loudly():
         raise RuntimeError("network down")
 
     squad = _full_squad()
-    with patch("fplbot.data.public_picks.requests.get", failing_get):
-        with pytest.raises(RuntimeError, match="Cannot resolve bank"):
-            fetch_real_squad_state(squad, 42, 18)
+    with (
+        patch("fplbot.data.public_picks.requests.get", failing_get),
+        pytest.raises(RuntimeError, match="Cannot resolve bank"),
+    ):
+        fetch_real_squad_state(squad, 42, 18)
 
 
 def test_replayed_squad_not_fifteen_raises():
     """Replay that drops a player without adding a replacement (< 15) raises."""
     # picks_17 has only 14 resolvable players (player 15 missing from bootstrap)
     squad = _full_squad()[:14]
-    with patch(
-        "fplbot.data.public_picks.requests.get",
-        _fake_get(
-            picks_18=None,  # target GW no picks -> fallback to GW17
-            picks_17={"picks": [{"element": i} for i in range(1, 15)]},
-            transfers=[],
-            history={"current": [{"event": 18, "bank": 120, "event_transfers": 0}]},
-            entry={"current_event": 17},
+    with (
+        patch(
+            "fplbot.data.public_picks.requests.get",
+            _fake_get(
+                picks_18=None,  # target GW no picks -> fallback to GW17
+                picks_17={"picks": [{"element": i} for i in range(1, 15)]},
+                transfers=[],
+                history={"current": [{"event": 18, "bank": 120, "event_transfers": 0}]},
+                entry={"current_event": 17},
+            ),
         ),
+        pytest.raises(RuntimeError, match="expected 15"),
     ):
-        with pytest.raises(RuntimeError, match="expected 15"):
-            fetch_real_squad_state(squad, 42, 18)
+        fetch_real_squad_state(squad, 42, 18)

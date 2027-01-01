@@ -94,6 +94,13 @@ def _headless_root_has_children(dashboard_url: str, entry_id: int = 123) -> tupl
             return True, "headless render OK"
 
     except Exception as exc:  # noqa: BLE001
+        if "Executable doesn't exist" in str(exc):
+            # Playwright is installed but no browser binary is: an environment
+            # gap, not a broken deploy. Skip loudly rather than fail.
+            return True, (
+                "chromium not installed — skipping headless render check "
+                "(run `playwright install chromium`)"
+            )
         return False, f"headless render failed: {exc}"
 
 
@@ -118,6 +125,10 @@ def smoke_check(
     headless_ok, headless_msg = _headless_root_has_children(dashboard_url, entry_id)
     if not headless_ok:
         failures.append(f"headless render: {headless_msg}")
+    elif "skipping" in headless_msg:
+        # A skipped check is not a pass — say so and surface it with the warnings.
+        print(f"  [SKIP] {headless_msg}")
+        warnings.append(f"headless render: {headless_msg}")
     else:
         print(f"  [OK] {headless_msg}")
 
