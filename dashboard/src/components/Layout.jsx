@@ -10,11 +10,11 @@ import { useSavedEntryId } from '../lib/fpl';
  */
 const navItems = [
   { key: 'team', label: 'My Team', icon: User, base: '/entry' },
-  { path: '/transfers', label: 'Transfers', icon: ArrowRight, base: '/transfers' },
-  { path: '/players', label: 'Players', icon: Search, base: '/players' },
-  { path: '/gameweeks', label: 'Fixtures', icon: Calendar, base: '/gameweeks' },
-  { path: '/squad', label: 'Squad Builder', icon: Wand2, base: '/squad' },
-  { path: '/agent', label: 'Plan', icon: Bot, base: '/agent' },
+  { key: 'transfers', label: 'Transfers', icon: ArrowRight, path: '/transfers', base: '/transfers' },
+  { key: 'players', label: 'Players', icon: Search, path: '/players', base: '/players' },
+  { key: 'gameweeks', label: 'Fixtures', icon: Calendar, path: '/gameweeks', base: '/gameweeks' },
+  { key: 'squad', label: 'Squad Builder', icon: Wand2, path: '/squad', base: '/squad' },
+  { key: 'agent', label: 'Plan', icon: Bot, path: '/agent', base: '/agent' },
 ];
 
 export function Navbar() {

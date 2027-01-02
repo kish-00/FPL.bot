@@ -41,7 +41,9 @@ export function HomePage() {
     navigate(`/entry/${n}`);
   };
 
-  const changeOf = (p) => Number(p.cost_change_event || p.cost_change_start || 0);
+  // Price changes this gameweek only — the section heading promises "this
+  // gameweek", so season-to-date movers must not be listed here.
+  const changeOf = (p) => Number(p.cost_change_event || 0);
   const risers = elements
     .filter((p) => changeOf(p) > 0 && elementTypeOf(p))
     .sort((a, b) => changeOf(b) - changeOf(a))

@@ -103,7 +103,14 @@ export function AgentPage() {
           )}
           {plan.placeholder_squad && (
             <Alert tone="warning" title="Computed from a placeholder squad — not a personal plan">
-              No real entry could be read when this plan was produced, so treat the transfers as illustrative.
+              {plan.squad_note ? (
+                <>
+                  <p className="mt-1 text-xs text-muted">{plan.squad_note}</p>
+                  <p className="mt-1 text-sm text-muted">No real entry could be read when this plan was produced, so treat the transfers as illustrative.</p>
+                </>
+              ) : (
+                <p className="mt-1 text-sm text-muted">No real entry could be read when this plan was produced, so treat the transfers as illustrative.</p>
+              )}
             </Alert>
           )}
 

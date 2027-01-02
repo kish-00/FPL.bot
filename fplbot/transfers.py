@@ -77,7 +77,9 @@ def recommend_transfers(
     free_transfers : int
         Free transfers available in the first gameweek of the horizon (0, 1
         or 2). Passed to the solver as ``starting_ft`` so banked transfers
-        are modelled instead of assumed to be 1.
+        are modelled instead of assumed to be 1. The extraction below rolls
+        the allowance forward the same way the solver does: unused transfers
+        bank (capped at two) plus one new per gameweek.
 
     Returns
     -------
@@ -105,6 +107,11 @@ def recommend_transfers(
     prev_squad_ids = {p.id for p in current_squad}
     player_lookup = {p.id: p for p in players}
     picks_per_gw: dict[int, int] = {}
+
+    # Free transfers roll forward exactly like the solver models them: the
+    # first gameweek starts with ``free_transfers``, every unused allowance
+    # banks (capped at two) plus the next GW's grant of one.
+    ft_available = free_transfers
 
     for plan in result.horizon:
         current_ids = prev_squad_ids
@@ -137,9 +144,11 @@ def recommend_transfers(
             cost_delta = p_in.price - p_out.price
             xp_gain = (p_in.ep_next or 0) - (p_out.ep_next or 0)
 
-            # Transfers within the free allowance cost nothing; extras cost 4 pts.
+            # Transfers within this gameweek's free allowance cost nothing;
+            # extras cost 4 pts. The allowance is the rolling carryover, not
+            # the starting count re-applied every gameweek.
             n_done = picks_per_gw.get(plan.gameweek, 0)
-            transfer_cost = 0 if n_done < free_transfers else 4
+            transfer_cost = 0 if n_done < ft_available else 4
             net_gain = xp_gain - transfer_cost
 
             # Skip transfers that lose points after the hit.
@@ -162,6 +171,8 @@ def recommend_transfers(
             )
             picks_per_gw[plan.gameweek] = n_done + 1
 
+        made = len(plan.transfers_in)
+        ft_available = min(2, max(0, ft_available - made) + 1)
         prev_squad_ids = next_ids
 
     return TransferPlanResult(

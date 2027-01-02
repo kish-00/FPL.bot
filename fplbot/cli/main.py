@@ -340,12 +340,15 @@ def plan(
     # A placeholder squad means the plan is NOT for the user's team. Say so
     # loudly and stop unless the user explicitly accepts it — a quiet warning
     # buried in log output is how confident-looking fake advice gets shipped.
+    # Escape brackets in the reason so exception text (which may contain URLs
+    # or markdown-like brackets) can't break Rich markup rendering.
+    reason = (draft.squad_note or "unknown").replace("[", "\\[")
     if draft.placeholder_squad and draft.kind != "skip" and not allow_placeholder:
         console.print(
             Panel.fit(
                 "[bold yellow]PLACEHOLDER SQUAD — this plan is NOT for your team.[/bold yellow]\n"
                 "The real squad could not be read, so the agent used a stand-in squad.\n"
-                f"Reason: {draft.squad_note or 'unknown'}\n\n"
+                f"Reason: {reason}\n\n"
                 "Fix: check the entry ID (--entry-id) and that the team has picks "
                 "this season, then re-run.\n"
                 "To continue anyway: --allow-placeholder (publishing is still refused).",

@@ -5,6 +5,7 @@ import { Alert, Badge, EmptyState, PageHeader, Section, Spinner, Stat } from '..
 import { ArrowRight, Play, Wand2 } from 'lucide-react';
 
 const MIN_OUT = { 1: 1, 2: 3, 3: 2, 4: 1 }; // starting-XI minimums per position
+const GK = 1;
 const etypeOf = (p) => elementTypeOf(p);
 
 /**
@@ -41,6 +42,15 @@ export function buildDraftSquad(elements, budget) {
 
   // 2. Repeatedly apply the single best affordable upgrade until none is left.
   const spentNow = () => squad.reduce((sum, p) => sum + price(p), 0);
+
+  // A full squad must fit inside the budget before any upgrade is attempted.
+  const baseCost = spentNow();
+  if (baseCost > budget) {
+    return {
+      error: `Even the cheapest legal squad this builder finds costs £${baseCost.toFixed(1)}m — raise the budget to at least £${baseCost.toFixed(1)}m.`,
+    };
+  }
+
   let guard = 0;
   while (guard < 200) {
     guard += 1;
@@ -74,7 +84,7 @@ export function buildDraftSquad(elements, budget) {
   const starters = [];
   for (const [etype, n] of Object.entries(MIN_OUT)) starters.push(...byPos(Number(etype)).slice(0, n));
   const rest = squad
-    .filter((p) => !starters.some((s) => s.id === p.id))
+    .filter((p) => !starters.some((s) => s.id === p.id) && elementTypeOf(p) !== GK)
     .sort((a, b) => (Number(b.ep_next) || 0) - (Number(a.ep_next) || 0));
   starters.push(...rest.slice(0, 11 - starters.length));
   const bench = squad.filter((p) => !starters.some((s) => s.id === p.id));

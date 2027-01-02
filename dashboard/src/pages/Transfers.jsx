@@ -44,44 +44,60 @@ export function buildRecommendations({ squadPlayers, players, bank, freeTransfer
   const ft = Number(freeTransfers) || 0;
   const usedInIds = new Set();
   const candidates = [];
+  // Max 3 players per club in FPL: count the squad's clubs, and remember
+  // buys as they are recommended so later moves respect the rule too.
+  const squadClubCount = new Map();
+  const clubOf = (p) => String(p.team ?? '');
+  for (const p of squadPlayers) {
+    const club = clubOf(p);
+    squadClubCount.set(club, (squadClubCount.get(club) || 0) + 1);
+  }
+  const clubRoom = (club, outClub) =>
+    !club || (squadClubCount.get(club) || 0) - (club === outClub ? 1 : 0) < 3;
 
   for (const out of squadPlayers) {
     const type = elementTypeOf(out);
+    const outClub = clubOf(out);
     const samePos = players.filter(
-      (p) => elementTypeOf(p) === type && p.id !== out.id && !squadIds.has(Number(p.id)) && availability(p).ok,
+      (p) =>
+        elementTypeOf(p) === type &&
+        p.id !== out.id &&
+        !squadIds.has(Number(p.id)) &&
+        availability(p).ok &&
+        clubRoom(clubOf(p), outClub),
     );
     samePos.sort((a, b) => (Number(b.ep_next) || 0) - (Number(a.ep_next) || 0));
 
-    let bestIn = null;
-    let bestInCostDelta = 0;
     for (const candidate of samePos) {
       const costDelta = (Number(candidate.now_cost) - Number(out.now_cost)) / 10;
-      if (costDelta > remainingBank) continue; // not affordable, try the next best
-      bestIn = candidate;
-      bestInCostDelta = costDelta;
-      break;
+      const xpGain = (Number(candidate.ep_next) || 0) - (Number(out.ep_next) || 0);
+      if (xpGain <= MIN_XP_GAIN) continue;
+      candidates.push({ player_out: out, player_in: candidate, xp_gain: xpGain, cost_delta: costDelta });
     }
-    if (!bestIn) continue;
-
-    const xpGain = (Number(bestIn.ep_next) || 0) - (Number(out.ep_next) || 0);
-    if (xpGain <= MIN_XP_GAIN) continue;
-
-    candidates.push({ player_out: out, player_in: bestIn, xp_gain: xpGain, cost_delta: bestInCostDelta });
   }
 
   candidates.sort((a, b) => b.xp_gain - a.xp_gain);
   let transfersUsed = 0;
   const recommendations = [];
+  const soldOuts = new Set();
   for (const c of candidates) {
+    if (soldOuts.has(Number(c.player_out.id))) continue; // this player is already sold
     if (usedInIds.has(c.player_in.id)) continue; // each replacement used once
     if (c.cost_delta > remainingBank) continue; // aggregate bank re-check
     const willHit = transfersUsed >= ft;
     if (willHit && !allowHits) continue;
     const netGain = c.xp_gain - (willHit ? HIT_COST : 0);
     if (netGain <= (willHit ? MIN_NET_GAIN_FOR_HITS : MIN_NET_GAIN)) continue;
+    // Max 3 per club, counting this move's sale and earlier recommendations.
+    const inClub = clubOf(c.player_in);
+    const outClub = clubOf(c.player_out);
+    if (inClub && ((squadClubCount.get(inClub) || 0) - (inClub === outClub ? 1 : 0)) >= 3) continue;
     transfersUsed += 1;
     remainingBank -= c.cost_delta;
     usedInIds.add(c.player_in.id);
+    soldOuts.add(Number(c.player_out.id));
+    squadClubCount.set(inClub, (squadClubCount.get(inClub) || 0) + 1);
+    squadClubCount.set(outClub, Math.max(0, (squadClubCount.get(outClub) || 0) - 1));
     recommendations.push({ ...c, hit: willHit, net_gain: netGain });
   }
 
@@ -257,8 +273,8 @@ export function TransfersPage() {
         >
           {result.recommendations.length === 0 ? (
             <EmptyState icon={Lightbulb} title="No transfer clears the bar this week">
-              Holding is a valid move. Every candidate either gained too little expected points, cost more than your bank,
-              or lost points after the hit. Try allowing paid transfers if you’re chasing a bigger upgrade.
+              Holding is a valid move. Every candidate either gained too little expected points,
+              cost more than your bank, or lost points after the hit.{allowHits ? null : ' Try allowing paid transfers if you’re chasing a bigger upgrade.'}
             </EmptyState>
           ) : (
             <>
