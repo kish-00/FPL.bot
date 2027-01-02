@@ -47,7 +47,7 @@ jobs:
             python -m fplbot.cli.main agent plan ${ARGS} --confirm
           else
             echo "::warning::Publish config incomplete (FPL_ENTRY_ID, FPLBOT_PUBLISH_URL and FPLBOT_API_TOKEN secrets) — running dry-run; the plan will not be published. Set the missing repository secrets to enable publishing."
-            python -m fplbot.cli.main agent plan ${ARGS}
+            python -m fplbot.cli.main agent plan ${ARGS} --allow-placeholder
           fi
 
       - name: Upload plan artifacts
